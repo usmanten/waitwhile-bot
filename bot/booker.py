@@ -28,8 +28,8 @@ TAKEN_WORDS = re.compile(
     re.I,
 )
 SUCCESS_WORDS = re.compile(
-    r"you'?re booked|booking (is )?confirmed|appointment (is )?confirmed|see you|"
-    r"you have been booked|confirmation|your (booking|appointment)",
+    r"you'?re booked|booking (is )?confirmed|appointment (is )?confirmed|booking request sent|"
+    r"you have been booked|add to calendar|cancel booking|reschedule",
     re.I,
 )
 
@@ -86,20 +86,16 @@ class Booker:
     # ---- steps ---------------------------------------------------------
     def _open_to_date_step(self, page: Page, loc: Location, settings: Settings):
         page.goto(booking_link(loc), wait_until="domcontentloaded", timeout=30000)
-        # Service
+        # Service (skipped by stores that offer only one)
         service_btn = page.get_by_role("button", name=re.compile(re.escape(loc.service_name), re.I))
-        service_btn.first.wait_for(timeout=20000)
-        service_btn.first.click()
+        party_heading = page.get_by_role("heading", name=re.compile("party size", re.I))
+        service_btn.first.or_(party_heading).wait_for(timeout=20000)
+        if service_btn.count():
+            service_btn.first.click()
         # Party size (only shown when the store asks for it)
         try:
-            page.get_by_role("heading", name=re.compile("party size", re.I)).wait_for(timeout=6000)
-            size = settings.party_size
-            label = f"{size} person" if size == 1 else f"{size} people"
-            radio = page.get_by_role("radio", name=label)
-            if radio.count():
-                radio.first.check(force=True)
-            else:
-                page.get_by_text(str(size), exact=True).first.click()
+            party_heading.wait_for(timeout=8000)
+            page.get_by_text(str(settings.party_size), exact=True).first.click()
         except PWTimeout:
             pass
         page.get_by_role("heading", name=re.compile("date and time|select a time|select time", re.I)).wait_for(
@@ -132,26 +128,31 @@ class Booker:
         return True
 
     def _fill_details(self, page: Page, person: Person, notes: str):
-        page.get_by_role("textbox").first.wait_for(timeout=20000)
+        """Fill the details form. Waitwhile names its inputs form_<field>,
+        e.g. form_firstName, form_lastName, form_name, form_phone, form_email."""
 
-        def fill(label_re: str, value: str):
+        def fill(names: list[str], label_re: str, value: str):
             if not value:
                 return
-            box = page.get_by_label(re.compile(label_re, re.I))
-            if box.count():
-                try:
+            for n in names:
+                box = page.locator(f"input[name='{n}'], textarea[name='{n}']")
+                if box.count():
                     box.first.fill(value, timeout=3000)
-                except Exception:
-                    pass
+                    return
+            box = page.get_by_role("textbox", name=re.compile(label_re, re.I))
+            if box.count():
+                box.first.fill(value, timeout=3000)
 
-        if page.get_by_label(re.compile(r"^first name", re.I)).count():
-            fill(r"^first name", person.first_name)
-            fill(r"^last name", person.last_name)
+        full = f"{person.first_name} {person.last_name}".strip()
+        if page.locator("input[name='form_firstName']").count() or \
+                page.get_by_role("textbox", name=re.compile(r"^first name", re.I)).count():
+            fill(["form_firstName"], r"^first name", person.first_name)
+            fill(["form_lastName"], r"^last name", person.last_name or "-")
         else:
-            fill(r"^(full )?name", f"{person.first_name} {person.last_name}".strip())
-        fill(r"phone|mobile", person.phone)
-        fill(r"e-?mail", person.email)
-        fill(r"note|comment|message", notes)
+            fill(["form_name"], r"^(full )?name", full)
+        fill(["form_phone"], r"phone|mobile", person.phone)
+        fill(["form_email"], r"e-?mail", person.email)
+        fill(["form_notes"], r"note|comment|message", notes)
         # Tick any required policy / consent boxes the store shows.
         for box in page.get_by_role("checkbox").all():
             try:
@@ -160,11 +161,33 @@ class Booker:
             except Exception:
                 pass
 
-    def _submit(self, page: Page):
-        submit = page.get_by_role(
-            "button", name=re.compile(r"^(book|confirm|submit|complete|schedule|reserve)", re.I)
-        )
-        submit.last.click()
+    def _fill_and_submit(self, page: Page, person: Person, notes: str):
+        """Walk through the remaining steps. On this store that is the details
+        form (first name, last name, phone number, email, notes), sometimes a
+        "Continue" step, and finally the "Schedule booking" button."""
+        final = page.get_by_role("button", name=re.compile(r"^\s*schedule booking|^\s*book now|^\s*confirm booking", re.I))
+        cont = page.get_by_role("button", name=re.compile(r"^\s*(continue|next)\s*$", re.I))
+        try:
+            page.get_by_role("textbox").or_(final).or_(cont).first.wait_for(timeout=15000)
+        except PWTimeout:
+            pass
+        filled = False
+        for _ in range(5):
+            page.wait_for_timeout(400)
+            if not filled and page.get_by_role("textbox").count():
+                self._fill_details(page, person, notes)
+                filled = True
+            if final.count() and final.last.is_visible():
+                try:
+                    final.last.click(timeout=8000)  # waits until the form is valid
+                except PWTimeout:
+                    raise RuntimeError("The booking form has a required question the bot can't answer")
+                return
+            if cont.count() and cont.last.is_visible() and cont.last.is_enabled():
+                cont.last.click()
+                continue
+        # Fall back to any button that looks like a final submit.
+        page.get_by_role("button", name=re.compile(r"^(book|confirm|submit|complete|schedule|reserve)", re.I)).last.click()
 
     # ---- public --------------------------------------------------------
     def book(self, loc: Location, slot: Slot, settings: Settings, person: Person) -> Result:
@@ -177,14 +200,13 @@ class Booker:
                 return Result("test_ok", "Test mode: reached the date and time step. Nothing was booked.", shot)
             if not self._pick_slot(page, slot):
                 return Result("taken", f"{slot.label()} was gone by the time the page loaded.")
-            self._fill_details(page, person, settings.notes)
-            self._submit(page)
+            self._fill_and_submit(page, person, settings.notes)
             # Wait for the page to react: new address, success text, or an error.
             for _ in range(40):
                 page.wait_for_timeout(500)
                 body = self._text(page)
-                url = page.url
-                if re.search(r"/visits?/|/status|/confirmation|/booked", url) or SUCCESS_WORDS.search(body):
+                still_on_form = page.get_by_role("button", name=re.compile(r"schedule booking", re.I)).count() > 0
+                if SUCCESS_WORDS.search(body) and not still_on_form:
                     if not TAKEN_WORDS.search(body):
                         shot = self._shot(page, f"booked-{tag}")
                         return Result("booked", f"Booked {slot.label()}.", shot)
