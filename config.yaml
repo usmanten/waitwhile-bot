@@ -1,0 +1,33 @@
+# Booking bot settings. Made by setup.py; you can also edit this file by hand.
+# Personal details (name, phone, email) are NOT here. They are GitHub secrets.
+
+booking_url: https://waitwhile.com/locations/chromehearts
+service: "Personal Shopping"
+party_size: 2
+
+# latest = grab the furthest-away date first, earliest = the soonest first
+pick: latest
+
+# Days and times you're happy with (New York time, 24-hour clock)
+days: [mon, tue, wed, thu, fri, sat, sun]
+earliest_time: "11:00"
+latest_time: "18:30"
+
+# Optional date limits. null means no limit.
+date_window:
+  from: null
+  to: null
+
+# Optional note added to the booking form
+notes: ""
+
+# true = practice run that books nothing. Set to false for real bookings.
+test_mode: true
+
+# When the bot watches (New York time). This store releases each half-hour
+# slot exactly 12 days ahead, during opening hours, so watch around then.
+schedule:
+  active_from: "10:55"
+  active_until: "19:05"
+  check_every_seconds: 5
+  minutes_per_run: 10

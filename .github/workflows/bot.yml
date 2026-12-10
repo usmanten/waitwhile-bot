@@ -1,0 +1,62 @@
+name: Booking bot
+
+on:
+  schedule:
+    # Every 5 minutes from 9am to 8pm New York time (GitHub uses UTC).
+    # GitHub can start scheduled runs late at busy times. Each run keeps
+    # watching for several minutes, so there are no gaps between runs.
+    - cron: "*/5 14-23 * * *"
+    - cron: "*/5 0 * * *"
+  workflow_dispatch: {} # lets you press "Run workflow" by hand
+
+permissions:
+  contents: read
+  actions: write # lets the bot switch itself off after it books
+
+concurrency:
+  group: booking-bot
+  cancel-in-progress: false
+
+jobs:
+  watch-and-book:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Remember state between runs
+        uses: actions/cache@v4
+        with:
+          path: state
+          key: bot-state-${{ github.run_id }}
+          restore-keys: bot-state-
+
+      - name: Watch and book
+        env:
+          BOOKING_NAME: ${{ secrets.BOOKING_NAME }}
+          BOOKING_PHONE: ${{ secrets.BOOKING_PHONE }}
+          BOOKING_EMAIL: ${{ secrets.BOOKING_EMAIL }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m bot.main
+
+      - name: Save screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ github.run_id }}
+          path: screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
