@@ -24,10 +24,11 @@ notes: ""
 # true = practice run that books nothing. Set to false for real bookings.
 test_mode: true
 
-# When the bot watches (New York time). This store releases each half-hour
-# slot exactly 12 days ahead, during opening hours, so watch around then.
+# When the bot watches (New York time). Slots open and free up during store
+# hours, so it watches then and waits quietly the rest of the time.
+# Each GitHub run lasts minutes_per_run (max 330), then starts the next run.
 schedule:
   active_from: "10:55"
   active_until: "19:05"
   check_every_seconds: 5
-  minutes_per_run: 10
+  minutes_per_run: 300

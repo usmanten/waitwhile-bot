@@ -1,8 +1,10 @@
 """The bot: watch for an open slot that fits config.yaml, then book it.
 
-Run by GitHub Actions every few minutes. Each run keeps watching for
-`minutes_per_run` minutes, checking every few seconds, so there is no gap
-between runs. Run it on your own computer with:  python -m bot.main
+On GitHub Actions each run lasts `minutes_per_run` minutes (up to 5.5 hours),
+checks every few seconds during active hours, waits quietly outside them, and
+then starts the next run itself. GitHub's own timer is only a backup starter,
+because in practice it fires just a few times a day.
+Run it on your own computer with:  python -m bot.main
 """
 from __future__ import annotations
 
@@ -75,6 +77,27 @@ def stop_bot():
     print("Workflow switched off." if r.status_code == 204 else f"Could not switch off workflow: {r.status_code}")
 
 
+def start_next_run():
+    """Queue the next GitHub run so watching never stops between runs."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_TOKEN")
+    ref = os.environ.get("GITHUB_REF_NAME") or "main"
+    if not (repo and token):
+        return
+    r = requests.post(
+        f"https://api.github.com/repos/{repo}/actions/workflows/bot.yml/dispatches",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+        json={"ref": ref},
+        timeout=20,
+    )
+    print("Next run queued." if r.status_code == 204 else f"Could not queue next run: {r.status_code} {r.text[:200]}")
+
+
+def active(now: datetime, s: Settings) -> bool:
+    return s.active_from <= now.time() <= s.active_until
+
+
 # ---- main loop -----------------------------------------------------------
 def run() -> int:
     settings = load_settings()
@@ -92,17 +115,18 @@ def run() -> int:
     print(f"{loc.display_name} | {loc.service_name} | party of {settings.party_size} | "
           f"bookings open {loc.max_notice.days} days ahead | store time {now:%a %H:%M}")
 
-    if not (settings.active_from <= now.time() <= settings.active_until):
-        print(f"Outside active hours ({settings.active_from:%H:%M}-{settings.active_until:%H:%M}). Exiting.")
+    if settings.test_mode and not active(now, settings):
+        print(f"Outside active hours ({settings.active_from:%H:%M}-{settings.active_until:%H:%M}). "
+              "Test runs only work during them. Exiting.")
         return 0
     if not loc.booking_open:
         print("The store has online booking switched off right now.")
-        return 0
 
     person = None if settings.test_mode else load_person()
     booker = None
     tried: set[datetime] = set()
-    deadline = clock.time() + settings.minutes_per_run * 60
+    started = clock.time()
+    deadline = started + settings.minutes_per_run * 60
     checks = 0
     try:
         from .booker import Booker, booking_link  # imported late: only needed when booking
@@ -118,10 +142,16 @@ def run() -> int:
                         res.screenshot)
             return 0 if res.status == "test_ok" else 1
 
+        idle_logged = False
         while clock.time() < deadline:
             now = datetime.now(tz)
-            if now.time() > settings.active_until:
-                break
+            if not active(now, settings):
+                if not idle_logged:
+                    print(f"{now:%H:%M} outside active hours; waiting quietly.")
+                    idle_logged = True
+                clock.sleep(min(60, max(1, deadline - clock.time())))
+                continue
+            idle_logged = False
             try:
                 slots = api.open_slots(session, loc, now, now + loc.max_notice + timedelta(days=1))
             except requests.RequestException as exc:
@@ -179,6 +209,11 @@ def run() -> int:
         save_state(state)
         if booker:
             booker.close()
+        # Keep the chain going, unless this run booked, was a test, or died
+        # within a few minutes (so a broken setup can't loop endlessly).
+        ran_long_enough = clock.time() - started > 5 * 60
+        if not settings.test_mode and not state.get("booked") and ran_long_enough:
+            start_next_run()
 
 
 if __name__ == "__main__":

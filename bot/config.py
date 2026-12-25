@@ -91,7 +91,7 @@ def load_settings(path: Path | None = None) -> Settings:
         active_from=_time(sched.get("active_from"), "00:00"),
         active_until=_time(sched.get("active_until"), "23:59"),
         check_every_seconds=max(3, int(sched.get("check_every_seconds", 5))),
-        minutes_per_run=max(1, min(60, int(sched.get("minutes_per_run", 10)))),
+        minutes_per_run=max(1, min(330, int(sched.get("minutes_per_run", 300)))),
         notes=str(raw.get("notes") or ""),
     )
     return s

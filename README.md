@@ -16,7 +16,7 @@ It runs for free on GitHub's computers, so your own computer can be off.
 
 ## Things to know before you start
 
-- **GitHub's timer isn't exact.** GitHub starts the bot about every 5 minutes, but at busy times a start can be late by 5 to 15 minutes, sometimes more. To cover that, each run keeps watching for 10 minutes, so the runs overlap and there are no gaps.
+- **How it keeps watching.** GitHub's built-in timer is unreliable: set to every 5 minutes, it really started the bot only 2 to 5 times a day. So each run lasts about 5 hours, checking every 5 seconds during store hours and waiting quietly the rest of the time, then starts the next run itself. GitHub's timer is only a backup to restart it.
 - **The site has an invisible Google "are you a robot" check (reCAPTCHA).** The bot doesn't try to get around it. If the site blocks a booking, you get an email with the link straight away (at most one every 3 hours), and the bot keeps trying.
 - **The bot books only once.** After a successful booking, it switches itself off so it can't book twice.
 
@@ -97,7 +97,8 @@ Your preferences live in a file called `config.yaml`. It's already set to **Pers
 ### Step 7: Switch to real bookings
 
 1. Edit `config.yaml` (Step 4) and change `test_mode: true` to `test_mode: false`.
-2. Commit the change. That's it. The bot now runs by itself every 5 minutes during store hours.
+2. Commit the change.
+3. Go to **Actions**, then **Booking bot**, and click **Run workflow** once to start it. From then on it keeps itself running.
 
 ---
 
@@ -132,7 +133,7 @@ Google's robot check is stricter on GitHub's servers than on a home internet con
    export GMAIL_ADDRESS="alex@gmail.com" GMAIL_APP_PASSWORD="abcdefghijklmnop"
    python -m bot.main
    ```
-   Each run watches for `minutes_per_run` minutes. Raise that number in `config.yaml` (up to 60) for longer runs.
+   Each run watches for `minutes_per_run` minutes. The default is 300 minutes (5 hours); change it in `config.yaml` if you like.
 
 ## Good to know
 
