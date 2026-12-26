@@ -110,8 +110,17 @@ Your preferences live in a file called `config.yaml`. It's set to **Personal Sho
 
 ## How to stop the bot
 
-- **Pause it:** go to **Actions**, then **Booking bot**, click the **⋯** button at the top right, and choose **Disable workflow**. Also click the running run (yellow dot) and click **Cancel workflow**. Turn it back on with **Enable workflow**, then **Run workflow**.
-- **Stop it for good:** go to **Settings**, scroll to the bottom, and click **Delete this repository**.
+The bot keeps itself running, and GitHub's backup timer restarts it every so often, so cancelling a run on its own isn't enough. To stop it fully:
+
+1. Go to **Actions**, then click **Booking bot** on the left.
+2. Click the **⋯** button at the top right and choose **Disable workflow**. This stops the backup timer and stops runs from starting each other.
+3. If a run is still going (yellow dot), click it and click **Cancel workflow**.
+
+A cancelled run never starts another one by itself, but the backup timer can, which is why step 2 matters.
+
+**To start it again:** on the same page, click **Enable workflow**, then **Run workflow**, then the green **Run workflow** button.
+
+**Stop it for good:** go to **Settings**, scroll to the bottom, and click **Delete this repository**.
 
 ## Running it on your own computer
 

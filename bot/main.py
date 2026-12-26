@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time as clock
@@ -24,6 +25,7 @@ from .config import ROOT, Settings, load_mail, load_person, load_settings
 STATE = ROOT / "state" / "state.json"
 ALERT_COOLDOWN = timedelta(hours=3)
 REPEAT_GAP = 120  # seconds before the same slot can be emailed again
+MIN_RUN_FOR_CHAIN = 300  # a run that dies sooner does not start another
 
 
 # ---- tiny memory between runs (kept by the GitHub Actions cache) ---------
@@ -110,6 +112,14 @@ def start_next_run():
     print("Next run queued." if r.status_code == 204 else f"Could not queue next run: {r.status_code} {r.text[:200]}")
 
 
+class Stopped(BaseException):
+    """The run was cancelled (GitHub's Cancel button sends SIGINT, then SIGTERM)."""
+
+
+def _on_stop(signum, frame):
+    raise Stopped()
+
+
 def active(now: datetime, s: Settings) -> bool:
     return s.active_from <= now.time() <= s.active_until
 
@@ -132,6 +142,8 @@ def alert_new_openings(mail, loc: api.Location, s: Settings, new: list[api.Slot]
 
 
 def run() -> int:
+    signal.signal(signal.SIGTERM, _on_stop)
+    signal.signal(signal.SIGINT, _on_stop)
     settings = load_settings()
     mail = load_mail()
     state = load_state()
@@ -163,6 +175,7 @@ def run() -> int:
     was_open: set[str] = set(state.get("open_slots", []))
     last_emailed: dict[datetime, float] = {}
     started = clock.time()
+    stopped = False
     deadline = started + settings.minutes_per_run * 60
     checks = 0
     try:
@@ -253,6 +266,10 @@ def run() -> int:
             clock.sleep(settings.check_every_seconds)
         print(f"Run finished after {checks} checks.")
         return 0
+    except Stopped:
+        stopped = True
+        print("Run was cancelled. Not starting another one.")
+        return 0
     except Exception as exc:
         if should_alert(state, "crash"):
             notify.send(mail, "The bot hit an error",
@@ -266,8 +283,8 @@ def run() -> int:
             booker.close()
         # Keep the chain going, unless this run booked, was a test, or died
         # within a few minutes (so a broken setup can't loop endlessly).
-        ran_long_enough = clock.time() - started > 5 * 60
-        if not settings.test_mode and not state.get("booked") and ran_long_enough:
+        ran_long_enough = clock.time() - started > MIN_RUN_FOR_CHAIN
+        if not settings.test_mode and not state.get("booked") and ran_long_enough and not stopped:
             start_next_run()
 
 
