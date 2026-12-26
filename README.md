@@ -105,7 +105,7 @@ Your preferences live in a file called `config.yaml`. It's set to **Personal Sho
 
 | Email | What it means | What to do |
 |---|---|---|
-| **OPEN NOW: (date and time)** | A slot that fits your preferences just opened. If several opened together, the others are listed too. | Follow the 5 taps in the email **right away**. Spots usually go within a minute. The last button must say **Schedule booking**. If you see **Join the line**, that's the walk-in line: go back. |
+| **OPEN NOW: (date and time)** | A slot that fits your preferences just opened. If several opened together, the others are listed too. | Follow the 5 taps in the email **right away**. Spots usually go within a minute. The last button may say **Join the line**: that's fine, it still books the appointment. |
 | **The bot hit an error** | Something unexpected happened. The bot keeps trying. | If you keep getting it, look at the Actions tab or ask whoever set this up. |
 
 ## How to stop the bot

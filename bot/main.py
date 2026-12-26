@@ -65,16 +65,14 @@ def ranked(slots: list[api.Slot], s: Settings) -> list[api.Slot]:
 
 def manual_steps(loc: api.Location, s: Settings, slot: api.Slot) -> str:
     """No link pre-fills these choices, so spell out the taps. The services
-    link stays in the appointment flow and skips the welcome page, which can
-    also offer the walk-in line ("Join the line")."""
+    link stays in the appointment flow and skips the welcome page."""
     return (
         f"1. Open {api.booking_link(loc)}\n"
         f"2. Tap \"{loc.service_name}\"\n"
         f"3. Tap {s.party_size} for party size\n"
         f"4. Tap {slot.start.strftime('%a %-d %b')} in the date row (use the > arrow if it's not shown)\n"
-        f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap \"Schedule booking\"\n\n"
-        "The last button must say \"Schedule booking\". If you see \"Join the line\" or an "
-        "estimated wait, that's the walk-in line, not an appointment: go back and start again from step 1."
+        f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap the button at the bottom\n"
+        "   (it may say \"Schedule booking\" or \"Join the line\"; both book the appointment)"
     )
 
 

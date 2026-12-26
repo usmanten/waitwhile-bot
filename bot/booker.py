@@ -29,7 +29,7 @@ TAKEN_WORDS = re.compile(
 )
 SUCCESS_WORDS = re.compile(
     r"you'?re booked|booking (is )?confirmed|appointment (is )?confirmed|booking request sent|"
-    r"you have been booked|add to calendar|cancel booking|reschedule",
+    r"you have been booked|you have a booking|add to calendar|cancel booking|reschedule",
     re.I,
 )
 
@@ -184,7 +184,7 @@ class Booker:
         """Walk through the remaining steps. On this store that is the details
         form (first name, last name, phone number, email, notes), sometimes a
         "Continue" step, and finally the "Schedule booking" button."""
-        final = page.get_by_role("button", name=re.compile(r"^\s*schedule booking|^\s*book now|^\s*confirm booking", re.I))
+        final = page.get_by_role("button", name=re.compile(r"^\s*schedule booking|^\s*book now|^\s*confirm booking|^\s*join the line", re.I))
         cont = page.get_by_role("button", name=re.compile(r"^\s*(continue|next)\s*$", re.I))
         # Wait for the details form, or for the robot check that can pop up
         # right after a time is picked.
@@ -232,7 +232,7 @@ class Booker:
             for _ in range(40):
                 page.wait_for_timeout(500)
                 body = self._text(page)
-                still_on_form = page.get_by_role("button", name=re.compile(r"schedule booking", re.I)).count() > 0
+                still_on_form = page.get_by_role("button", name=re.compile(r"schedule booking|join the line", re.I)).count() > 0
                 if SUCCESS_WORDS.search(body) and not still_on_form:
                     if not TAKEN_WORDS.search(body):
                         shot = self._shot(page, f"booked-{tag}")
