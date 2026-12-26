@@ -1,0 +1,214 @@
+"use strict";
+// Text always goes in as text, never as HTML, so nothing typed into a form can run here.
+const h = (tag, props, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== "list") el[k] = v; else el.setAttribute(k, v);
+  }
+  el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  return el;
+};
+const $ = (id) => document.getElementById(id);
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+let S = null, filter = "all", chosen = {}, copied = "", skew = 0, shownFor = null;
+
+const name = (r) => r.first + " " + r.last;
+const byId = (id) => S.requests.find((r) => r.id === id);
+const go = (path) => { if (location.hash === "#/" + path) render(); else location.hash = "#/" + path; };
+const clock = (t) => { const [a, b] = t.split(":"); return ((a % 12) || 12) + ":" + b + (a < 12 ? " AM" : " PM"); };
+const day = (d) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const when = (ms) => new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const phone = (p) => p.replace(/^(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+const ago = (ms) => { const s = Math.max(0, Math.round((Date.now() + skew - ms) / 1000)); return s === 1 ? "1 second ago" : s < 90 ? s + " seconds ago" : Math.round(s / 60) + " minutes ago"; };
+const wants = (r) => (r.days.length === 7 ? "Any day" : r.days.join(", ")) + ", " + clock(r.from) + " to " + clock(r.to);
+const names = (ids) => { const n = ids.map(byId).filter(Boolean).map(name); return n.length < 2 ? n.join("") : n.slice(0, -1).join(", ") + " and " + n[n.length - 1]; };
+const chip = (r) => h("span", { className: "chip " + r.status }, { waiting: "Waiting", booked: "Booked", paused: "Paused" }[r.status]);
+
+let noticeTimer;
+function tell(text) { $("notice").textContent = text; $("notice").hidden = !text; clearTimeout(noticeTimer); if (text) noticeTimer = setTimeout(() => tell(""), 7000); }
+
+async function call(method, path, body) {
+  let res;
+  try {
+    res = await fetch("/api/" + path, { method, redirect: "manual", keepalive: method !== "GET", ...(method === "GET" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }) });
+  } catch { throw new Error("No connection. Check your internet and try again."); }
+  if (res.type === "opaqueredirect" || res.status === 403 && !(res.headers.get("Content-Type") || "").includes("json")) { location.reload(); throw new Error("Logging you in again."); }
+  const data = await res.json().catch(() => ({ error: "Something went wrong. Try again." }));
+  if (!res.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  return data;
+}
+async function load() { S = await call("GET", "state"); skew = S.now - Date.now(); $("me").textContent = S.me; }
+/** Makes a change, reloads the data, then goes to a page (or stays). */
+async function act(btn, method, path, body, next) {
+  if (btn) btn.disabled = true;
+  try {
+    const out = await call(method, path, body);
+    await load(); tell("");
+    if (next !== undefined) go(typeof next === "function" ? next(out) : next); else render();
+  } catch (e) { tell(e.message); if (btn) btn.disabled = false; }
+}
+const button = (text, cls, onclick) => h("button", { type: "button", className: cls || "", onclick }, text);
+const back = () => button("Back to all requests", "link", () => go(""));
+const choices = (opts, get, set) => {
+  const box = h("div", { className: "row" });
+  const draw = () => box.replaceChildren(...opts.map(([v, text]) => {
+    const b = button(text, "pick", () => { set(v); draw(); box.children[opts.findIndex((o) => o[0] === v)].focus(); });
+    b.setAttribute("aria-pressed", String(get(v)));
+    return b;
+  }));
+  draw();
+  return box;
+};
+
+function checkerCard() {
+  const c = S.checker, waiting = S.requests.filter((r) => r.status === "waiting").length;
+  const [title, text] = !c.agreed ? ["The slot checker is off", "It stays off until Waitwhile says it's okay."]
+    : c.pausedWhy ? ["The slot checker paused itself", c.pausedWhy]
+    : !c.on ? ["The slot checker is off", "No checks and no emails until you turn it on."]
+    : c.waitUntil > Date.now() + skew ? ["The slot checker is taking a break", "Waitwhile had a problem. It tries again by itself at " + when(c.waitUntil) + "."]
+    : !waiting ? ["The slot checker is on", "Nobody is waiting, so it isn't checking."]
+    : !c.storeOpen ? ["The slot checker is on", "The store is closed. It starts again when the store opens."]
+    : ["The slot checker is on", "Checks every 30 seconds while the store is open." + (c.lastCheck ? " Last check " + ago(c.lastCheck) + "." : "")];
+  return h("section", { className: "card" },
+    h("div", { className: "row apart" }, h("div", { className: "stack grow" }, h("strong", {}, title), h("span", { className: "small muted" }, text)),
+      c.agreed && button(c.on ? "Turn off" : "Turn on", "", (e) => act(e.target, "POST", "checker", { on: !c.on }))),
+    h("div", { className: "row apart" }, h("span", { className: "small " + (c.emailError ? "bad" : "muted") },
+      c.emailError ? "Alert emails aren't sending: " + c.emailError : c.emailReady ? "Alert emails are set up." : "Alert emails aren't set up yet."),
+      c.emailReady && button("Send a test email", "link", async (e) => { const b = e.target; await act(b, "POST", "test-email"); if ($("notice").hidden) { b.textContent = "Sent"; } })));
+}
+
+function listPage() {
+  const rows = S.requests.filter((r) => filter === "all" || r.status === filter);
+  return [
+    h("div", { className: "row apart" }, h("h1", {}, "Reservation requests"), button("Add a request", "main", () => go("new"))),
+    ...S.openings.map((o) => h("section", { className: "card open" }, h("div", { className: "row apart" },
+      h("div", { className: "stack grow" }, h("span", { className: "hot" }, "Open now, spotted ", h("span", { "data-ago": o.spottedAt }, ago(o.spottedAt))),
+        h("h2", {}, o.text), h("span", {}, "Fits " + names(o.fits.map((f) => f.id))), claimLine(o)),
+      button("Book this spot", "now", () => go("o/" + o.id))))),
+    checkerCard(),
+    choices([["all", "All"], ["waiting", "Waiting"], ["booked", "Booked"], ["paused", "Paused"]], (v) => v === filter, (v) => { filter = v; setTimeout(render); }),
+    h("div", { className: "card list" }, rows.length ? rows.map((r) => h("button", { type: "button", className: "item", onclick: () => go("r/" + r.id) },
+      h("span", { className: "stack" }, h("strong", {}, name(r)), h("span", { className: "small muted" }, "Party of " + r.party + ", added by " + r.addedBy)),
+      h("span", { className: "small" }, r.slotText || wants(r)), chip(r)))
+      : h("p", { className: "item muted" }, S.requests.length ? "Nothing here right now." : "No requests yet. Add the first one.")),
+  ];
+}
+const claimLine = (o) => o.claim && h("span", { className: "small hot" }, (o.claim.mine ? "You are" : o.claim.by + " is") + " booking this" + (byId(o.claim.forId) ? " for " + name(byId(o.claim.forId)) : "") + ".");
+
+function openingPage(id) {
+  const o = S.openings.find((x) => x.id === id);
+  if (!o) return [h("div", { className: "narrow" }, back(), h("h1", {}, "That spot is gone"), h("p", { className: "muted" }, S.checker.on && S.checker.agreed ? "You get an email the moment another one opens." : "The slot checker is off right now."))];
+  if (!o.fits.some((f) => f.id === chosen[id])) chosen[id] = o.fits[0].id;
+  const r = byId(chosen[id]), fit = o.fits.find((f) => f.id === r.id);
+  const details = [["First name", r.first], ["Last name", r.last], ["Phone", r.phone, phone(r.phone)], ["Email", r.email], ["Guests", r.party > 1 ? r.guests : "N/A"]];
+  if (r.notes) details.push(["Notes", r.notes]);
+  return [h("div", { className: "narrow" }, back(),
+    h("div", { className: "stack" }, h("p", { className: "hot" }, "Open now, spotted ", h("span", { "data-ago": o.spottedAt }, ago(o.spottedAt))), h("h1", {}, o.text), h("p", {}, "Spots usually go within a minute."), claimLine(o)),
+    h("div", { className: "stack" }, h("span", {}, "Who is it for? Longest wait is first."),
+      choices(o.fits.map((f) => [f.id, name(byId(f.id)) + ", party of " + byId(f.id).party]), (v) => v === chosen[id], (v) => { chosen[id] = v; copied = ""; setTimeout(render); }),
+      fit.rather && h("span", { className: "small" }, r.first + " would rather have " + fit.rather + ", which is open too."),
+      o.held.length > 0 && h("span", { className: "small muted" }, names(o.held) + (o.held.length === 1 ? " is" : " are") + " left out: this date is too close to another appointment.")),
+    h("a", { className: "button now big", href: r.bookingUrl, target: "_blank", rel: "noopener noreferrer", onclick: () => { act(null, "POST", "openings/" + id + "/claim", { requestId: r.id }); } }, "Book for " + name(r)),
+    h("p", { className: "small muted" }, "Opens the store page with " + r.first + "'s details already filled in. It also tells the rest of the team you are on it."),
+    h("section", { className: "card" }, h("h2", {}, "On the booking page"), h("ol", {}, h("li", {}, "Pick " + o.text), h("li", {}, "Check that the form shows " + name(r) + " and that date and time"),
+      h("li", {}, "Answer the four store rules. " + r.first + " agreed to them on " + when(r.agreedAt)), h("li", {}, "Tap Schedule booking. If it says Join the line, no time was picked: go back and pick it"))),
+    h("div", { className: "row" }, button("I booked it", "main grow", (e) => act(e.target, "POST", "openings/" + id + "/booked", { requestId: r.id }, "r/" + r.id)),
+      button("It was gone", "grow", (e) => act(e.target, "POST", "openings/" + id + "/gone", {}, ""))),
+    h("section", { className: "card" }, h("h2", {}, "If something is blank, tap to copy"), h("div", {}, details.map(([label, value, shown]) =>
+      h("button", { type: "button", className: "copy", onclick: async () => { try { await navigator.clipboard.writeText(value); copied = label; render(); } catch { tell("Couldn't copy. Press and hold the text instead."); } } },
+        h("span", { className: "stack" }, h("span", { className: "small muted" }, label), shown || value), h("b", {}, copied === label ? "Copied" : "Copy"))))))];
+}
+
+function requestPage(id) {
+  const r = byId(id);
+  if (!r) return [back(), h("h1", {}, "That request is gone")];
+  const fact = (k, v) => h("div", {}, h("dt", {}, k), h("dd", {}, v));
+  const last = r.appts[r.appts.length - 1];
+  const next = { waiting: ["Waiting for a spot", S.checker.on && S.checker.agreed ? "The team gets an email when one opens that fits." : "The slot checker is off, so look for open times yourselves."], paused: ["Paused", "Left out of alerts until you resume it."], booked: ["Booked for " + r.slotText, r.first + " no longer shows up in new alerts."] }[r.status];
+  const status = (s) => (e) => act(e.target, "POST", "requests/" + id + "/status", { status: s });
+  const remove = h("div", { className: "stack" });
+  const ask = (sure) => remove.replaceChildren(...(sure ? [h("strong", {}, "Remove " + r.first + "'s details for good?"),
+    h("div", { className: "row" }, button("Remove", "", (e) => act(e.target, "DELETE", "requests/" + id, {}, "")), button("Keep", "", () => ask(false)))]
+    : [button("Remove request", "link bad", () => ask(true))]));
+  ask(false);
+  return [back(), h("div", { className: "row" }, h("h1", {}, name(r)), chip(r)),
+    h("div", { className: "cols" },
+      h("section", { className: "card" }, h("h2", {}, "Details"), h("dl", {}, fact("Phone", phone(r.phone)), fact("Email", r.email), fact("Store", "Chrome Hearts New York, Personal Shopping"),
+        fact("Party size", String(r.party)), fact("Guests", r.party > 1 ? r.guests : "None"), fact("Days and times", wants(r)), fact("Date to take", r.pick === "latest" ? "The furthest away" : "The soonest"),
+        fact("Notes", r.notes || "None"), fact("Store rules", "Agreed on " + when(r.agreedAt)), fact("Store limit", last ? "Appointment on " + day(last) + ". Next one allowed from " + day(r.nextAllowed) : "No recent appointments"))),
+      h("div", {}, h("section", { className: "card" }, h("h2", {}, next[0]), h("p", { className: "muted" }, next[1]),
+        r.status === "waiting" && h("a", { className: "button now", href: r.bookingUrl, target: "_blank", rel: "noopener noreferrer" }, "Book for " + name(r)),
+        r.status === "waiting" && h("p", { className: "small muted" }, "Opens the store page with " + r.first + "'s details already filled in. Pick a time there, then come back and mark it as booked."),
+        r.status !== "booked" && button("Mark as booked", "main", () => go("r/" + id + "/booked")),
+        r.status === "waiting" && button("Pause", "", status("paused")), r.status === "paused" && button("Resume", "", status("waiting")),
+        r.status === "booked" && button("Wait for another spot", "", status("waiting")), button("Edit request", "", () => go("r/" + id + "/edit")), remove),
+      h("section", { className: "card" }, h("h2", {}, "History"), r.log.map((l) => h("div", { className: "stack" }, h("span", {}, l.what), h("span", { className: "small muted" }, when(l.at) + ", by " + l.who))))))];
+}
+
+const field = (label, props, hint) => { const input = h("input", props); return [h("label", {}, label, input, hint && h("span", { className: "small muted" }, hint)), input]; };
+const timeSelect = (label, value, set) => h("label", {}, label, h("select", { onchange: (e) => set(e.target.value) }, S.times.map((t) => h("option", { value: t, selected: t === value }, clock(t)))));
+
+function formPage(id) {
+  const old = id && byId(id);
+  if (id && !old) return [back(), h("h1", {}, "That request is gone")];
+  const f = old ? { ...old, days: [...old.days], agreed: true } : { first: "", last: "", phone: "", email: "", party: 2, guests: "", notes: "", days: [...DAYS], from: "11:00", to: "18:30", pick: "latest", agreed: false, lastAppt: "" };
+  const text = (label, key, props, hint) => field(label, { value: key === "phone" ? phone(f.phone) : f[key] || "", autocomplete: "off", oninput: (e) => { f[key] = e.target.value; }, ...props }, hint)[0];
+  const guests = h("div", { className: "fields", hidden: f.party < 2 }, text("Guests' full names", "guests", { maxLength: 300 }, "First and last names, as on their ID."));
+  const error = h("p", { className: "bad", role: "alert", hidden: true });
+  const group = (label, kid) => h("fieldset", {}, h("legend", {}, label), kid);
+  const submit = h("button", { type: "submit", className: "main" }, old ? "Save changes" : "Add request");
+  return [h("form", { className: "narrow", noValidate: true, onsubmit: async (e) => {
+    e.preventDefault(); error.hidden = true; submit.disabled = true;
+    try { const out = await call(old ? "PUT" : "POST", "requests" + (old ? "/" + id : ""), f); await load(); go("r/" + (out.id || id)); }
+    catch (x) { error.textContent = x.message; error.hidden = false; submit.disabled = false; }
+  } }, back(), h("h1", {}, old ? "Edit request" : "Add a request"),
+    h("section", { className: "card" }, h("h2", {}, "Who it's for"),
+      h("div", { className: "fields" }, text("First name", "first", { maxLength: 60 }, "As on their photo ID."), text("Last name", "last", { maxLength: 60 })),
+      h("div", { className: "fields" }, text("Mobile number", "phone", { type: "tel" }), text("Email", "email", { type: "email", maxLength: 120 }, "The store sends its confirmation here.")),
+      group("Party size, including them", choices([1, 2, 3, 4].map((n) => [n, String(n)]), (v) => v === f.party, (v) => { f.party = v; guests.hidden = v < 2; })), guests,
+      h("div", { className: "fields" }, text("Notes for the store (optional)", "notes", { maxLength: 500 }))),
+    h("section", { className: "card" }, h("h2", {}, "When works"),
+      group("Days", choices(DAYS.map((d) => [d, d]), (v) => f.days.includes(v), (v) => { f.days = f.days.includes(v) ? f.days.filter((x) => x !== v) : [...f.days, v]; })),
+      h("div", { className: "fields" }, timeSelect("Earliest time", f.from, (v) => { f.from = v; }), timeSelect("Latest time", f.to, (v) => { f.to = v; })),
+      group("If several dates are open, take", choices([["latest", "The furthest away"], ["earliest", "The soonest"]], (v) => v === f.pick, (v) => { f.pick = v; }))),
+    h("section", { className: "card" }, h("h2", {}, "Store rules"),
+      h("ul", {}, ["The appointment is only for them and can't be passed on. Everyone who comes needs matching photo ID.", "No more than 1 appointment in 2 weeks.", "No more than 2 appointments in 30 days.", "After 10 minutes late, the store cancels it."].map((t) => h("li", {}, t))),
+      h("label", { className: "tick" }, h("input", { type: "checkbox", checked: f.agreed, onchange: (e) => { f.agreed = e.target.checked; } }), "They have seen these rules and agreed to them"),
+      h("div", { className: "fields" }, text("Their last appointment at this store, if any", "lastAppt", { type: "date" }))),
+    error, h("div", { className: "row" }, submit, button("Cancel", "", () => go(old ? "r/" + id : ""))))];
+}
+
+function bookedPage(id) {
+  const r = byId(id);
+  if (!r || r.status === "booked") return requestPage(id);
+  let time = "14:00";
+  const [label, date] = field("Date", { type: "date" });
+  return [h("form", { className: "narrow", noValidate: true, onsubmit: (e) => { e.preventDefault(); act(e.submitter, "POST", "requests/" + id + "/booked", { date: date.value, time }, "r/" + id); } },
+    h("h1", {}, "When is " + r.first + " booked for?"), h("p", { className: "muted" }, r.first + " stops showing up in new alerts once you save this."),
+    h("div", { className: "fields" }, label, timeSelect("Time", time, (v) => { time = v; })),
+    h("div", { className: "row" }, h("button", { type: "submit", className: "main" }, "Save booking"), button("Cancel", "", () => go("r/" + id))))];
+}
+
+const isForm = () => /^#\/(new|r\/[^/]+\/(edit|booked))$/.test(location.hash);
+function render() {
+  if (!S) return;
+  const [a, id, sub] = location.hash.slice(2).split("/");
+  const page = a === "new" ? formPage() : a === "o" ? openingPage(id) : a === "r" ? (sub === "edit" ? formPage(id) : sub === "booked" ? bookedPage(id) : requestPage(id)) : listPage();
+  $("main").replaceChildren(...page.filter(Boolean));
+  if (shownFor !== location.hash) { if (shownFor !== null) scrollTo(0, 0); shownFor = location.hash; }
+}
+addEventListener("hashchange", () => { copied = ""; tell(""); render(); });
+setInterval(() => document.querySelectorAll("[data-ago]").forEach((el) => { el.textContent = ago(Number(el.dataset.ago)); }), 1000);
+// Fresh data every 10 seconds while the page is in front. Never while someone is typing or about to confirm.
+let last = "";
+async function refresh() {
+  if (document.hidden) return;
+  try { await load(); } catch { return; }
+  const now = JSON.stringify({ ...S, now: 0, checker: { ...S.checker, lastCheck: 0 } });
+  if (now !== last && !isForm() && !document.querySelector(".stack > strong + .row")) render();
+  last = now;
+}
+setInterval(refresh, 10000);
+document.addEventListener("visibilitychange", refresh);
+load().then(render, (e) => { $("main").replaceChildren(h("p", { className: "bad" }, e.message)); });

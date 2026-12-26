@@ -1,0 +1,22 @@
+{
+  "name": "booking-desk",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  // The database is created on the first deploy and its tables on the first visit.
+  "d1_databases": [{ "binding": "DB", "database_name": "booking-desk" }],
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.txt"], "fallthrough": true }],
+  "vars": {
+    // Set to "yes" only after Waitwhile agrees to the checks. Then also add the
+    // timer below: "triggers": { "crons": ["* 15-23,0 * * *"] }
+    "WAITWHILE_AGREED": "no"
+  },
+  "triggers": { "crons": [] }
+  // Secrets, added in the Cloudflare dashboard and never in this file:
+  //   ALLOWED_EMAILS      who may log in, separated by commas
+  //   GMAIL_ADDRESS       the Gmail that sends the alerts
+  //   GMAIL_APP_PASSWORD  its app password
+  //   ALERT_TO            optional, where alerts go (default: GMAIL_ADDRESS)
+}
