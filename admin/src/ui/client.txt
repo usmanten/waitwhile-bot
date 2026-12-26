@@ -53,7 +53,11 @@ const back = () => button("Back to all requests", "link", () => go(""));
 const choices = (opts, get, set) => {
   const box = h("div", { className: "row" });
   const draw = () => box.replaceChildren(...opts.map(([v, text]) => {
-    const b = button(text, "pick", () => { set(v); draw(); box.children[opts.findIndex((o) => o[0] === v)].focus(); });
+    const b = button(text, "pick", () => { 
+      set(v); // may redraw the whole page, which replaces this box
+      if (box.isConnected) { draw(); box.children[opts.findIndex((o) => o[0] === v)].focus(); }
+      else [...document.querySelectorAll(".pick")].find((x) => x.textContent === text)?.focus();
+    });
     b.setAttribute("aria-pressed", String(get(v)));
     return b;
   }));
@@ -87,7 +91,7 @@ function listPage() {
         h("h2", {}, o.text), h("span", {}, "Fits " + names(o.fits.map((f) => f.id))), claimLine(o)),
       button("Book this spot", "now", () => go("o/" + o.id))))),
     checkerCard(),
-    choices([["all", "All"], ["waiting", "Waiting"], ["booked", "Booked"], ["paused", "Paused"]], (v) => v === filter, (v) => { filter = v; setTimeout(render); }),
+    choices([["all", "All"], ["waiting", "Waiting"], ["booked", "Booked"], ["paused", "Paused"]], (v) => v === filter, (v) => { filter = v; render(); }),
     h("div", { className: "card list" }, rows.length ? rows.map((r) => h("button", { type: "button", className: "item", onclick: () => go("r/" + r.id) },
       h("span", { className: "stack" }, h("strong", {}, name(r)), h("span", { className: "small muted" }, "Party of " + r.party + ", added by " + r.addedBy)),
       h("span", { className: "small" }, r.slotText || wants(r)), chip(r)))
@@ -106,7 +110,7 @@ function openingPage(id) {
   return [h("div", { className: "narrow" }, back(),
     h("div", { className: "stack" }, h("p", { className: "hot" }, "Open now, spotted ", h("span", { "data-ago": o.spottedAt }, ago(o.spottedAt))), h("h1", {}, o.text), h("p", {}, "Spots usually go within a minute."), claimLine(o)),
     h("div", { className: "stack" }, h("span", {}, "Who is it for? Longest wait is first."),
-      choices(o.fits.map((f) => [f.id, name(byId(f.id)) + ", party of " + byId(f.id).party]), (v) => v === chosen[id], (v) => { chosen[id] = v; copied = ""; setTimeout(render); }),
+      choices(o.fits.map((f) => [f.id, name(byId(f.id)) + ", party of " + byId(f.id).party]), (v) => v === chosen[id], (v) => { chosen[id] = v; copied = ""; render(); }),
       fit.rather && h("span", { className: "small" }, r.first + " would rather have " + fit.rather + ", which is open too."),
       o.held.length > 0 && h("span", { className: "small muted" }, names(o.held) + (o.held.length === 1 ? " is" : " are") + " left out: this date is too close to another appointment.")),
     h("a", { className: "button now big", href: r.bookingUrl, target: "_blank", rel: "noopener noreferrer", onclick: () => { act(null, "POST", "openings/" + id + "/claim", { requestId: r.id }); } }, "Book for " + name(r)),
