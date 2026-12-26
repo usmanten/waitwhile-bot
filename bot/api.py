@@ -43,6 +43,11 @@ class Slot:
         return self.start.strftime("%a %b %-d, %Y at %-I:%M %p")
 
 
+def booking_link(loc: "Location") -> str:
+    """Opens straight on the service choice (one tap fewer than the welcome page)."""
+    return f"https://waitwhile.com/locations/{loc.short_name}/services?registration=booking"
+
+
 def short_name_from_url(url: str) -> str:
     """'https://waitwhile.com/locations/chromehearts/...' -> 'chromehearts'."""
     m = re.search(r"waitwhile\.com/(?:locations|book|welcome)/([^/?#]+)", url)

@@ -62,6 +62,17 @@ def ranked(slots: list[api.Slot], s: Settings) -> list[api.Slot]:
     return sorted(good, key=lambda x: x.start, reverse=(s.pick == "latest"))
 
 
+def manual_steps(loc: api.Location, s: Settings, slot: api.Slot) -> str:
+    """Waitwhile has no known link that pre-fills these choices, so spell out the taps."""
+    return (
+        f"1. Open {api.booking_link(loc)}\n"
+        f"2. Tap \"{loc.service_name}\"\n"
+        f"3. Tap {s.party_size} for party size\n"
+        f"4. Tap {slot.start.strftime('%a %-d %b')} in the date row (use the > arrow if it's not shown)\n"
+        f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap \"Schedule booking\""
+    )
+
+
 def stop_bot():
     """After a booking, switch the GitHub workflow off so it can't book twice."""
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -129,10 +140,10 @@ def run() -> int:
     deadline = started + settings.minutes_per_run * 60
     checks = 0
     try:
-        from .booker import Booker, booking_link  # imported late: only needed when booking
+        from .booker import Booker  # imported late: only needed when booking
 
         booker = Booker()
-        link = booking_link(loc)
+        link = api.booking_link(loc)
 
         if settings.test_mode:
             res = booker.book(loc, api.Slot(start=now, spots=0), settings, person)  # type: ignore[arg-type]
@@ -180,20 +191,23 @@ def run() -> int:
                     )
                     stop_bot()
                     return 0
-                if res.status == "blocked":
-                    if should_alert(state, "blocked"):
-                        notify.send(
-                            mail, "Slot open but booking was blocked. Book it yourself now",
-                            f"{slot.label()} is open, but the site blocked the automatic booking "
-                            f"({res.message}).\n\nBook it yourself right away:\n{link}\n\n"
-                            "The bot will keep trying in the meantime.",
-                            res.screenshot,
-                        )
-                    break
-                if res.status == "error" and should_alert(state, "error"):
-                    notify.send(mail, "Booking attempt failed",
-                                f"Tried to book {slot.label()} but something went wrong:\n{res.message}\n\n"
-                                f"Book it yourself here:\n{link}", res.screenshot)
+                if res.status in ("blocked", "error") and should_alert(state, f"{res.status}-{slot.start:%Y%m%d%H%M}"):
+                    if res.status == "blocked":
+                        subject = f"BOOK NOW: {slot.label()} is open"
+                        why = ("Waitwhile asked the bot to prove it's not a robot, which only a person can do. "
+                               "Spots go within a minute, so be quick.")
+                    else:
+                        subject = f"Booking attempt failed: {slot.label()}"
+                        why = f"Something went wrong while booking:\n{res.message}"
+                    notify.send(
+                        mail, subject,
+                        f"{slot.label()} is open (party of {settings.party_size}).\n{why}\n\n"
+                        f"To book it yourself:\n{manual_steps(loc, settings, slot)}\n\n"
+                        "The bot keeps watching in the meantime.",
+                        res.screenshot,
+                    )
+                    if res.status == "blocked":
+                        break
                 # "taken": someone beat us to it, just keep going.
             clock.sleep(settings.check_every_seconds)
         print(f"Run finished after {checks} checks. No booking yet.")

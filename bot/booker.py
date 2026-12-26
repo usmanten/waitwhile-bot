@@ -12,7 +12,7 @@ from pathlib import Path
 
 from playwright.sync_api import Page, TimeoutError as PWTimeout, sync_playwright
 
-from .api import Location, Slot
+from .api import Location, Slot, booking_link  # noqa: F401 (re-exported)
 from .config import Person, Settings
 
 SHOTS = Path("screenshots")
@@ -34,15 +34,34 @@ SUCCESS_WORDS = re.compile(
 )
 
 
+class RobotCheck(Exception):
+    """Waitwhile showed its "verify you're not a robot" box. Only a person can do that."""
+
+
+ROBOT_TEXT = re.compile(r"not a robot|verify you.re", re.I)
+
+
+def robot_check_showing(page: Page) -> bool:
+    """True if a visible reCAPTCHA checkbox or picture challenge is on screen.
+    (The page always loads an invisible reCAPTCHA too; that one is ignored.)"""
+    try:
+        if page.get_by_text(ROBOT_TEXT).filter(visible=True).count():
+            return True
+        for frame in page.locator("iframe[src*='recaptcha']").all():
+            src = frame.get_attribute("src") or ""
+            if "size=invisible" not in src and frame.is_visible():
+                return True
+    except Exception:
+        pass
+    return False
+
+
 @dataclass
 class Result:
     status: str  # "booked" | "taken" | "blocked" | "error" | "test_ok"
     message: str
     screenshot: Path | None = None
 
-
-def booking_link(loc: Location) -> str:
-    return f"https://waitwhile.com/locations/{loc.short_name}/services?registration=booking"
 
 
 class Booker:
@@ -167,13 +186,19 @@ class Booker:
         "Continue" step, and finally the "Schedule booking" button."""
         final = page.get_by_role("button", name=re.compile(r"^\s*schedule booking|^\s*book now|^\s*confirm booking", re.I))
         cont = page.get_by_role("button", name=re.compile(r"^\s*(continue|next)\s*$", re.I))
-        try:
-            page.get_by_role("textbox").or_(final).or_(cont).first.wait_for(timeout=15000)
-        except PWTimeout:
-            pass
+        # Wait for the details form, or for the robot check that can pop up
+        # right after a time is picked.
+        for _ in range(60):
+            if robot_check_showing(page):
+                raise RobotCheck()
+            if page.get_by_role("textbox").or_(final).or_(cont).count():
+                break
+            page.wait_for_timeout(250)
         filled = False
         for _ in range(5):
             page.wait_for_timeout(400)
+            if robot_check_showing(page):
+                raise RobotCheck()
             if not filled and page.get_by_role("textbox").count():
                 self._fill_details(page, person, notes)
                 filled = True
@@ -181,6 +206,8 @@ class Booker:
                 try:
                     final.last.click(timeout=8000)  # waits until the form is valid
                 except PWTimeout:
+                    if robot_check_showing(page):
+                        raise RobotCheck()
                     raise RuntimeError("The booking form has a required question the bot can't answer")
                 return
             if cont.count() and cont.last.is_visible() and cont.last.is_enabled():
@@ -210,7 +237,7 @@ class Booker:
                     if not TAKEN_WORDS.search(body):
                         shot = self._shot(page, f"booked-{tag}")
                         return Result("booked", f"Booked {slot.label()}.", shot)
-                if BLOCK_WORDS.search(body) or page.frame_locator("iframe[src*='recaptcha'][title*='challenge']").locator("body").count():
+                if robot_check_showing(page) or BLOCK_WORDS.search(body):
                     return Result("blocked", "The site asked for a verification check.", self._shot(page, f"blocked-{tag}"))
                 if TAKEN_WORDS.search(body):
                     return Result("taken", f"{slot.label()} was taken by someone else first.", self._shot(page, f"taken-{tag}"))
@@ -218,6 +245,9 @@ class Booker:
                     return Result("blocked", "The site refused the booking (it may have flagged the bot).",
                                   self._shot(page, f"refused-{tag}"))
             return Result("error", "The page did not confirm the booking in time.", self._shot(page, f"unclear-{tag}"))
+        except RobotCheck:
+            return Result("blocked", "Waitwhile showed its \"verify you're not a robot\" box right after the bot picked the time.",
+                          self._shot(page, f"robot-{tag}"))
         except Exception as exc:
             return Result("error", f"{type(exc).__name__}: {exc}", self._shot(page, f"error-{tag}"))
         finally:

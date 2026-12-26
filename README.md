@@ -17,7 +17,7 @@ It runs for free on GitHub's computers, so your own computer can be off.
 ## Things to know before you start
 
 - **How it keeps watching.** GitHub's built-in timer is unreliable: set to every 5 minutes, it really started the bot only 2 to 5 times a day. So each run lasts about 5 hours, checking every 5 seconds during store hours and waiting quietly the rest of the time, then starts the next run itself. GitHub's timer is only a backup to restart it.
-- **The site has an invisible Google "are you a robot" check (reCAPTCHA).** The bot doesn't try to get around it. If the site blocks a booking, you get an email with the link straight away (at most one every 3 hours), and the bot keeps trying.
+- **The site has an invisible Google "are you a robot" check (reCAPTCHA).** The bot doesn't try to get around it. If the site blocks a booking, you get an email straight away with the exact taps to book that slot yourself, and the bot keeps watching.
 - **The bot books only once.** After a successful booking, it switches itself off so it can't book twice.
 
 ---
@@ -107,7 +107,7 @@ Your preferences live in a file called `config.yaml`. It's already set to **Pers
 | Email | What it means | What to do |
 |---|---|---|
 | **Booked! ...** | You have an appointment. Waitwhile also sends its own confirmation. | Nothing. The bot has switched itself off. |
-| **Slot open but booking was blocked** | A slot opened, but the site's robot check stopped the bot. | Click the link and book it yourself **right away**. |
+| **BOOK NOW: (date and time) is open** | A slot opened, but Waitwhile asked the bot to prove it's not a robot, which only a person can do. You get one email per opening. | Follow the 5 taps in the email **right away**. Spots usually go within a minute. |
 | **Booking attempt failed** or **The bot hit an error** | Something unexpected happened. The bot keeps trying. | If you keep getting it, look at the Actions tab or ask whoever set this up. |
 
 ## How to stop the bot
