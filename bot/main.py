@@ -72,7 +72,8 @@ def manual_steps(loc: api.Location, s: Settings, slot: api.Slot) -> str:
         f"3. Tap {s.party_size} for party size\n"
         f"4. Tap {slot.start.strftime('%a %-d %b')} in the date row (use the > arrow if it's not shown)\n"
         f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap the button at the bottom\n"
-        "   (it may say \"Schedule booking\" or \"Join the line\"; both book the appointment)"
+        f"   Before tapping it, check the form's \"Date & Time\" shows {slot.start.strftime('%a %-d %b, %-I:%M %p')}.\n"
+        "   The button may say \"Schedule booking\" or \"Join the line\"; both book the appointment."
     )
 
 
