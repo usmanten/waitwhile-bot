@@ -64,11 +64,11 @@ def ranked(slots: list[api.Slot], s: Settings) -> list[api.Slot]:
 
 
 def manual_steps(loc: api.Location, s: Settings, slot: api.Slot) -> str:
-    """No tested link pre-fills these choices, so spell out the taps.
-    Start from the store's welcome page and its "Schedule a booking" button:
-    other links can land in the walk-in line ("Join the line") instead."""
+    """No link pre-fills these choices, so spell out the taps. The services
+    link stays in the appointment flow and skips the welcome page, which can
+    also offer the walk-in line ("Join the line")."""
     return (
-        f"1. Open https://waitwhile.com/locations/{loc.short_name} and tap \"Schedule a booking\"\n"
+        f"1. Open {api.booking_link(loc)}\n"
         f"2. Tap \"{loc.service_name}\"\n"
         f"3. Tap {s.party_size} for party size\n"
         f"4. Tap {slot.start.strftime('%a %-d %b')} in the date row (use the > arrow if it's not shown)\n"
