@@ -73,7 +73,8 @@ def manual_steps(loc: api.Location, s: Settings, slot: api.Slot) -> str:
         f"4. Tap {slot.start.strftime('%a %-d %b')} in the date row (use the > arrow if it's not shown)\n"
         f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap the button at the bottom\n"
         f"   Before tapping it, check the form's \"Date & Time\" shows {slot.start.strftime('%a %-d %b, %-I:%M %p')}.\n"
-        "   The button may say \"Schedule booking\" or \"Join the line\"; both book the appointment."
+        "   The last button should say \"Schedule booking\". If it says \"Join the line\", no time was\n"
+        "   picked and it would put you in the walk-in line instead: go back and pick the time."
     )
 
 
