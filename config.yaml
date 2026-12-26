@@ -22,7 +22,7 @@ date_window:
 notes: ""
 
 # true = practice run that books nothing. Set to false for real bookings.
-test_mode: true
+test_mode: false
 
 # When the bot watches (New York time). Slots open and free up during store
 # hours, so it watches then and waits quietly the rest of the time.
