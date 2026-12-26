@@ -23,6 +23,7 @@ from .config import ROOT, Settings, load_mail, load_person, load_settings
 
 STATE = ROOT / "state" / "state.json"
 ALERT_COOLDOWN = timedelta(hours=3)
+REPEAT_GAP = 120  # seconds before the same slot can be emailed again
 
 
 # ---- tiny memory between runs (kept by the GitHub Actions cache) ---------
@@ -63,13 +64,17 @@ def ranked(slots: list[api.Slot], s: Settings) -> list[api.Slot]:
 
 
 def manual_steps(loc: api.Location, s: Settings, slot: api.Slot) -> str:
-    """Waitwhile has no known link that pre-fills these choices, so spell out the taps."""
+    """No tested link pre-fills these choices, so spell out the taps.
+    Start from the store's welcome page and its "Schedule a booking" button:
+    other links can land in the walk-in line ("Join the line") instead."""
     return (
-        f"1. Open {api.booking_link(loc)}\n"
+        f"1. Open https://waitwhile.com/locations/{loc.short_name} and tap \"Schedule a booking\"\n"
         f"2. Tap \"{loc.service_name}\"\n"
         f"3. Tap {s.party_size} for party size\n"
         f"4. Tap {slot.start.strftime('%a %-d %b')} in the date row (use the > arrow if it's not shown)\n"
-        f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap \"Schedule booking\""
+        f"5. Tap {slot.start.strftime('%-I:%M %p')}, fill in your details and tap \"Schedule booking\"\n\n"
+        "The last button must say \"Schedule booking\". If you see \"Join the line\" or an "
+        "estimated wait, that's the walk-in line, not an appointment: go back and start again from step 1."
     )
 
 
@@ -110,6 +115,22 @@ def active(now: datetime, s: Settings) -> bool:
 
 
 # ---- main loop -----------------------------------------------------------
+def alert_new_openings(mail, loc: api.Location, s: Settings, new: list[api.Slot]):
+    """One email per opening: every slot that just went from full to open."""
+    first = new[0]
+    more = ""
+    if len(new) > 1:
+        more = "\n\nAlso just opened:\n" + "\n".join(f"- {x.label()}" for x in new[1:])
+    subject = f"OPEN NOW: {first.label()}" + (f" (+{len(new) - 1} more)" if len(new) > 1 else "")
+    notify.send(
+        mail, subject,
+        f"{first.label()} just opened at {loc.display_name} ({loc.service_name}, party of {s.party_size})."
+        f"{more}\n\nSpots usually go within a minute, so be quick.\n\n"
+        f"To book it:\n{manual_steps(loc, s, first)}\n\n"
+        "The bot keeps watching and will email again when something else opens.",
+    )
+
+
 def run() -> int:
     settings = load_settings()
     mail = load_mail()
@@ -123,7 +144,8 @@ def run() -> int:
     loc = api.load_location(session, short, settings.service)
     tz = loc.timezone
     now = datetime.now(tz)
-    print(f"{loc.display_name} | {loc.service_name} | party of {settings.party_size} | "
+    mode = "auto-booking" if settings.auto_book else "alerts only"
+    print(f"{loc.display_name} | {loc.service_name} | party of {settings.party_size} | {mode} | "
           f"bookings open {loc.max_notice.days} days ahead | store time {now:%a %H:%M}")
 
     if settings.test_mode and not active(now, settings):
@@ -133,24 +155,33 @@ def run() -> int:
     if not loc.booking_open:
         print("The store has online booking switched off right now.")
 
-    person = None if settings.test_mode else load_person()
+    person = load_person() if settings.auto_book and not settings.test_mode else None
     booker = None
     tried: set[datetime] = set()
+    # Slots that were open at the last check (carried over from the previous run),
+    # so a slot only triggers an email when it goes from full to open.
+    was_open: set[str] = set(state.get("open_slots", []))
+    last_emailed: dict[datetime, float] = {}
     started = clock.time()
     deadline = started + settings.minutes_per_run * 60
     checks = 0
     try:
-        from .booker import Booker  # imported late: only needed when booking
-
-        booker = Booker()
         link = api.booking_link(loc)
+        if settings.auto_book or settings.test_mode:
+            from .booker import Booker  # imported late: only needed for the browser
+
+            booker = Booker()
 
         if settings.test_mode:
-            res = booker.book(loc, api.Slot(start=now, spots=0), settings, person)  # type: ignore[arg-type]
-            notify.send(mail, "Test run worked" if res.status == "test_ok" else "Test run had a problem",
-                        f"{res.message}\n\nBooking page: {link}\n\n"
-                        "When you're ready for real bookings, set test_mode: false in config.yaml.",
-                        res.screenshot)
+            slots = ranked(api.open_slots(session, loc, now, now + loc.max_notice + timedelta(days=1)), settings)
+            res = booker.book(loc, api.Slot(start=now, spots=0), settings, person)  # type: ignore[union-attr,arg-type]
+            notify.send(
+                mail, "Test run worked" if res.status == "test_ok" else "Test run had a problem",
+                f"{res.message}\n\nRight now {len(slots)} slot(s) fit your preferences.\n"
+                f"Booking page: {link}\n\n"
+                "When you're ready, set test_mode: false in config.yaml.",
+                res.screenshot,
+            )
             return 0 if res.status == "test_ok" else 1
 
         idle_logged = False
@@ -160,6 +191,7 @@ def run() -> int:
                 if not idle_logged:
                     print(f"{now:%H:%M} outside active hours; waiting quietly.")
                     idle_logged = True
+                    was_open = set()  # start fresh each day
                 clock.sleep(min(60, max(1, deadline - clock.time())))
                 continue
             idle_logged = False
@@ -170,13 +202,27 @@ def run() -> int:
                 clock.sleep(settings.check_every_seconds * 2)
                 continue
             checks += 1
-            choices = [s for s in ranked(slots, settings) if s.start not in tried]
-            if checks % 12 == 1 or choices:
-                print(f"{now:%H:%M:%S} {len(slots)} open slot(s), {len(choices)} fit your preferences")
-            for slot in choices[:3]:
+            fitting = ranked(slots, settings)
+            open_now = {x.start.isoformat() for x in fitting}
+            # Newly open since the last check. A slot that flickers (someone's
+            # hold expiring) is emailed again only after REPEAT_GAP.
+            new = [x for x in fitting if x.start.isoformat() not in was_open
+                   and clock.time() - last_emailed.get(x.start, 0) > REPEAT_GAP]
+            was_open = open_now
+            state["open_slots"] = sorted(open_now)
+            if checks % 60 == 1 or new:
+                print(f"{now:%H:%M:%S} {len(slots)} open slot(s), {len(fitting)} fit, {len(new)} just opened")
+
+            if new and not settings.auto_book:
+                alert_new_openings(mail, loc, settings, new)
+                for x in new:
+                    last_emailed[x.start] = clock.time()
+                save_state(state)
+
+            for slot in ([x for x in fitting if x.start not in tried][:3] if settings.auto_book else []):
                 tried.add(slot.start)
                 print(f"Trying to book {slot.label()} ...")
-                res = booker.book(loc, slot, settings, person)  # type: ignore[arg-type]
+                res = booker.book(loc, slot, settings, person)  # type: ignore[union-attr,arg-type]
                 print(f"  -> {res.status}: {res.message}")
                 if res.status == "booked":
                     state["booked"] = slot.label()
@@ -192,15 +238,10 @@ def run() -> int:
                     stop_bot()
                     return 0
                 if res.status in ("blocked", "error") and should_alert(state, f"{res.status}-{slot.start:%Y%m%d%H%M}"):
-                    if res.status == "blocked":
-                        subject = f"BOOK NOW: {slot.label()} is open"
-                        why = ("Waitwhile asked the bot to prove it's not a robot, which only a person can do. "
-                               "Spots go within a minute, so be quick.")
-                    else:
-                        subject = f"Booking attempt failed: {slot.label()}"
-                        why = f"Something went wrong while booking:\n{res.message}"
+                    why = ("Waitwhile asked the bot to prove it's not a robot, which only a person can do."
+                           if res.status == "blocked" else f"Something went wrong while booking:\n{res.message}")
                     notify.send(
-                        mail, subject,
+                        mail, f"BOOK NOW: {slot.label()} is open",
                         f"{slot.label()} is open (party of {settings.party_size}).\n{why}\n\n"
                         f"To book it yourself:\n{manual_steps(loc, settings, slot)}\n\n"
                         "The bot keeps watching in the meantime.",
@@ -210,7 +251,7 @@ def run() -> int:
                         break
                 # "taken": someone beat us to it, just keep going.
             clock.sleep(settings.check_every_seconds)
-        print(f"Run finished after {checks} checks. No booking yet.")
+        print(f"Run finished after {checks} checks.")
         return 0
     except Exception as exc:
         if should_alert(state, "crash"):

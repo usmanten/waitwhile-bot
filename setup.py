@@ -119,8 +119,8 @@ def main():
     d_from = ask("8. Don't book before this date (YYYY-MM-DD), or Enter for no limit:", "", check_date)
     d_to = ask("9. Don't book after this date (YYYY-MM-DD), or Enter for no limit:", "", check_date)
 
-    test = ask("10. Start in TEST MODE? It checks everything works but books nothing. (yes/no)",
-               "yes", check_yes_no)
+    test = ask("10. Start with a TEST RUN? It sends one test email and nothing else. (yes/no)",
+               "no", check_yes_no)
 
     def ymd(v):
         return f'"{v}"' if v and v.lower() not in ("none", "any") else "null"
@@ -148,7 +148,10 @@ date_window:
 # Optional note added to the booking form
 notes: ""
 
-# true = practice run that books nothing. Set to false for real bookings.
+# false = just email the moment a matching slot opens. true = also try to book it.
+auto_book: false
+
+# true = one practice run that sends a test email and books nothing.
 test_mode: {"true" if test.lower().startswith("y") else "false"}
 
 # When the bot watches (New York time). This store releases each half-hour

@@ -1,32 +1,33 @@
-# Waitwhile booking bot
+# Waitwhile slot alert bot
 
-This bot watches a Waitwhile booking page (set up for **Chrome Hearts New York, Personal Shopping, party of 2**). When a slot that matches your preferences opens, it books it for you and emails you. If the site blocks the automatic booking, it emails you the link so you can book it yourself quickly.
+This bot watches a Waitwhile booking page (set up for **Chrome Hearts New York, Personal Shopping, party of 2**). The moment a slot that matches your preferences opens, it emails you the date, the time and the exact taps to book it. You book it yourself on your phone.
 
 It runs for free on GitHub's computers, so your own computer can be off.
+
+> Why doesn't it book for you? Waitwhile shows a "verify you're not a robot" box to automated browsers, and only a person can tick it. So the bot does the watching, which is the hard part, and you do the last few taps. (Automatic booking is still in the code: set `auto_book: true` in `config.yaml` if you ever want to try it.)
 
 ---
 
 ## How this store's bookings work (worth reading once)
 
-- **Bookings open exactly 12 days ahead, one half-hour slot at a time.** Each 30-minute slot opens 12 days before it starts. There's no single "drop" at noon. New slots open all through store hours, roughly 11am to 7pm New York time (12pm to 6pm on Sundays).
-- **Each slot holds only 3 bookings and fills within minutes.** So the bot checks every 5 seconds while the store is open.
-- **Cancellations** can free up a slot at any time. The bot catches those too.
+- **Bookings open up to 12 days ahead**, in 30-minute slots during store hours (about 11am to 7pm New York time, 12pm to 6pm on Sundays). New slots don't open at one fixed time each day.
+- **Each slot holds only 3 bookings and fills within minutes.** Spots that free up (a cancellation, or someone who didn't finish booking) usually go again within a minute. So the bot checks every 5 seconds while the store is open, and you need to act fast when an email arrives.
 - The store allows **2 bookings per customer per month**.
-- The bot picks the **furthest-away date** it can get, unless you change `pick` to `earliest`.
+- When several slots open at once, the email lists the **furthest-away date** first, unless you change `pick` to `earliest`.
 
 ## Things to know before you start
 
 - **How it keeps watching.** GitHub's built-in timer is unreliable: set to every 5 minutes, it really started the bot only 2 to 5 times a day. So each run lasts about 5 hours, checking every 5 seconds during store hours and waiting quietly the rest of the time, then starts the next run itself. GitHub's timer is only a backup to restart it.
-- **The site has an invisible Google "are you a robot" check (reCAPTCHA).** The bot doesn't try to get around it. If the site blocks a booking, you get an email straight away with the exact taps to book that slot yourself, and the bot keeps watching.
-- **The bot books only once.** After a successful booking, it switches itself off so it can't book twice.
+- **One email per opening.** You get an email when a slot goes from full to open. If it fills up and opens again later, you get another one (at most one every 2 minutes for the same slot).
+- **Turn on notifications** for the alert email on your phone, with sound. Speed matters.
 
 ---
 
-## Setup (about 15 minutes, no coding)
+## Setup (about 10 minutes, no coding)
 
 You'll need:
 - a free GitHub account (https://github.com/signup)
-- a Gmail account to send the alert emails (it can be your normal one)
+- a Gmail account to send the alert emails (a new one just for this is a good idea)
 
 ### Step 1: Make your own copy of the bot
 
@@ -35,16 +36,16 @@ You'll need:
 3. Click **Fork** near the top right, then click **Create fork**.
    You now have your own copy at `github.com/YOUR-NAME/waitwhile-bot`. Do all the steps below in **your copy**.
 
-### Step 2: Get a Gmail "app password" (so the bot can email you)
+### Step 2: Get a Gmail "app password" (so the bot can send email)
 
-Google won't let the bot use your normal password. It needs a special 16-letter app password instead.
+Google won't let the bot use your normal password. It needs a special 16-letter app password instead. Do this while signed in to the Gmail account that will **send** the alerts.
 
 1. Go to https://myaccount.google.com/security and turn on **2-Step Verification** if it isn't already on.
 2. Go to https://myaccount.google.com/apppasswords.
 3. Type `booking bot` as the name and click **Create**.
 4. Google shows a 16-letter password, like `abcd efgh ijkl mnop`. Copy it somewhere for a minute. You'll paste it in Step 3.
 
-### Step 3: Add your private details as "secrets"
+### Step 3: Add the email details as "secrets"
 
 Secrets are stored safely by GitHub. Nobody, including people who can see your copy of the bot, can read them.
 
@@ -54,16 +55,17 @@ Secrets are stored safely by GitHub. Nobody, including people who can see your c
 
 | Name | What to put in it | Example |
 |---|---|---|
-| `BOOKING_NAME` | Your full name, for the booking | `Alex Smith` |
-| `BOOKING_PHONE` | Your mobile number | `2125551234` |
-| `BOOKING_EMAIL` | Your email, for the booking confirmation | `alex@gmail.com` |
-| `GMAIL_ADDRESS` | The Gmail account that sends the alerts | `alex@gmail.com` |
+| `GMAIL_ADDRESS` | The Gmail account that **sends** the alerts | `slotbot@gmail.com` |
 | `GMAIL_APP_PASSWORD` | The 16-letter password from Step 2 | `abcdefghijklmnop` |
-| `ALERT_EMAIL_TO` | *(optional)* Where alerts go. If you leave it out, they go to `BOOKING_EMAIL`. Separate more than one address with commas. | `alex@gmail.com` |
+| `ALERT_EMAIL_TO` | Who **receives** the alerts. Separate more than one address with commas. | `alex@gmail.com, sam@gmail.com` |
+
+To change one later, click the pencil next to it on the same page and paste the new value.
+
+*Only needed if you turn on `auto_book`:* `BOOKING_NAME`, `BOOKING_PHONE` and `BOOKING_EMAIL`, the details that go on the booking form.
 
 ### Step 4: Choose your preferences
 
-Your preferences live in a file called `config.yaml`. It's already set to **Personal Shopping, party of 2, any day, 11:00 to 18:30, furthest date first, test mode on**. If that's what you want, skip to Step 5.
+Your preferences live in a file called `config.yaml`. It's set to **Personal Shopping, party of 2, any day, 11:00 to 18:30**. If that's what you want, skip to Step 5.
 
 **Easiest way to change it: edit it on the GitHub website.**
 1. In your copy, click `config.yaml`, then click the pencil icon ✏️.
@@ -84,21 +86,18 @@ Your preferences live in a file called `config.yaml`. It's already set to **Pers
 2. If you see a message about workflows in forked repositories, click **I understand my workflows, go ahead and enable them**.
 3. Click **Booking bot** on the left. If there's a yellow banner saying scheduled workflows are disabled, click **Enable workflow**.
 
-### Step 6: Do a test run
+### Step 6: Do a test run (optional)
 
-`config.yaml` starts with `test_mode: true`. In test mode the bot opens the booking page and goes as far as the date step, then stops. It never books.
-
-1. Go to **Actions**, then **Booking bot**.
-2. Click **Run workflow**, then the green **Run workflow** button.
-3. Wait about 2 minutes. You should get an email titled **"[Booking bot] Test run worked"**.
-   - Note: test runs only work during store hours (about 10:55am to 7:05pm New York time). Outside those hours the run just finishes without emailing.
+1. Edit `config.yaml` and set `test_mode: true`.
+2. Go to **Actions**, then **Booking bot**, click **Run workflow**, then the green **Run workflow** button.
+3. Wait about 2 minutes. You should get an email titled **"[Booking bot] Test run worked"**. (Test runs only work between about 10:55am and 7:05pm New York time.)
    - No email? Click the run, then **watch-and-book**, and read the red lines. Most often a secret name has a typo, or the Gmail app password is wrong.
+4. Set `test_mode: false` again.
 
-### Step 7: Switch to real bookings
+### Step 7: Start watching
 
-1. Edit `config.yaml` (Step 4) and change `test_mode: true` to `test_mode: false`.
-2. Commit the change.
-3. Go to **Actions**, then **Booking bot**, and click **Run workflow** once to start it. From then on it keeps itself running.
+1. Make sure `config.yaml` says `test_mode: false`.
+2. Go to **Actions**, then **Booking bot**, and click **Run workflow** once. From then on it keeps itself running.
 
 ---
 
@@ -106,19 +105,17 @@ Your preferences live in a file called `config.yaml`. It's already set to **Pers
 
 | Email | What it means | What to do |
 |---|---|---|
-| **Booked! ...** | You have an appointment. Waitwhile also sends its own confirmation. | Nothing. The bot has switched itself off. |
-| **BOOK NOW: (date and time) is open** | A slot opened, but Waitwhile asked the bot to prove it's not a robot, which only a person can do. You get one email per opening. | Follow the 5 taps in the email **right away**. Spots usually go within a minute. |
-| **Booking attempt failed** or **The bot hit an error** | Something unexpected happened. The bot keeps trying. | If you keep getting it, look at the Actions tab or ask whoever set this up. |
+| **OPEN NOW: (date and time)** | A slot that fits your preferences just opened. If several opened together, the others are listed too. | Follow the 5 taps in the email **right away**. Spots usually go within a minute. The last button must say **Schedule booking**. If you see **Join the line**, that's the walk-in line: go back. |
+| **The bot hit an error** | Something unexpected happened. The bot keeps trying. | If you keep getting it, look at the Actions tab or ask whoever set this up. |
 
 ## How to stop the bot
 
-- **Pause it:** go to **Actions**, then **Booking bot**, click the **⋯** button at the top right, and choose **Disable workflow**. Turn it back on the same way with **Enable workflow**.
+- **Pause it:** go to **Actions**, then **Booking bot**, click the **⋯** button at the top right, and choose **Disable workflow**. Also click the running run (yellow dot) and click **Cancel workflow**. Turn it back on with **Enable workflow**, then **Run workflow**.
 - **Stop it for good:** go to **Settings**, scroll to the bottom, and click **Delete this repository**.
-- **After a booking** it switches itself off. To look for another appointment, turn it back on with **Enable workflow**.
 
-## If bookings keep getting blocked
+## Running it on your own computer
 
-Google's robot check is stricter on GitHub's servers than on a home internet connection. If you keep getting "blocked" emails, you can run the same bot on your own computer while it's on:
+You can run the same bot on a computer while it's on:
 
 1. Install Python 3 from https://www.python.org/downloads/.
 2. Download your copy (**Code**, then **Download ZIP**) and unzip it.
@@ -127,13 +124,12 @@ Google's robot check is stricter on GitHub's servers than on a home internet con
    pip install -r requirements.txt
    python -m playwright install chromium
    ```
-4. Set your details and start it. On Mac or Linux:
+4. Set the email details and start it. On Mac or Linux:
    ```
-   export BOOKING_NAME="Alex Smith" BOOKING_PHONE="2125551234" BOOKING_EMAIL="alex@gmail.com"
-   export GMAIL_ADDRESS="alex@gmail.com" GMAIL_APP_PASSWORD="abcdefghijklmnop"
+   export GMAIL_ADDRESS="slotbot@gmail.com" GMAIL_APP_PASSWORD="abcdefghijklmnop" ALERT_EMAIL_TO="alex@gmail.com"
    python -m bot.main
    ```
-   Each run watches for `minutes_per_run` minutes. The default is 300 minutes (5 hours); change it in `config.yaml` if you like.
+   Each run watches for `minutes_per_run` minutes (default 300, which is 5 hours).
 
 ## Good to know
 

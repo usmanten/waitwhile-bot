@@ -21,7 +21,12 @@ date_window:
 # Optional note added to the booking form
 notes: ""
 
-# true = practice run that books nothing. Set to false for real bookings.
+# false = just email the moment a matching slot opens (recommended: Waitwhile's
+#         robot check stops automatic booking from GitHub anyway).
+# true  = also try to book it automatically.
+auto_book: false
+
+# true = one practice run that sends a test email and books nothing.
 test_mode: false
 
 # When the bot watches (New York time). Slots open and free up during store

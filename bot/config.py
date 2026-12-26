@@ -24,6 +24,7 @@ class Settings:
     date_from: date | None
     date_to: date | None
     test_mode: bool
+    auto_book: bool
     active_from: time
     active_until: time
     check_every_seconds: int
@@ -88,6 +89,7 @@ def load_settings(path: Path | None = None) -> Settings:
         date_from=_date(window.get("from")),
         date_to=_date(window.get("to")),
         test_mode=bool(raw.get("test_mode", False)),
+        auto_book=bool(raw.get("auto_book", False)),
         active_from=_time(sched.get("active_from"), "00:00"),
         active_until=_time(sched.get("active_until"), "23:59"),
         check_every_seconds=max(3, int(sched.get("check_every_seconds", 5))),
