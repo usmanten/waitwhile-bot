@@ -1,0 +1,10 @@
+{
+  // Only for running on your own computer. It pretends you are logged in.
+  "name": "booking-desk-dev",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [{ "binding": "DB", "database_name": "booking-desk-dev", "database_id": "local" }],
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.txt"], "fallthrough": true }],
+  "vars": { "WAITWHILE_AGREED": "no", "ALLOWED_EMAILS": "you@example.com" },
+  "access": { "dev": { "aud": "local", "identity": { "email": "you@example.com" } } }
+}
