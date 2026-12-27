@@ -11,11 +11,12 @@
   "ratelimits": [{ "name": "JOIN_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
   "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.txt"], "fallthrough": true }],
   "vars": {
-    // Set to "yes" only after Waitwhile agrees to the checks. Then also add the
-    // timer below: "triggers": { "crons": ["* 15-23,0 * * *"] }
-    "WAITWHILE_AGREED": "no"
+    // Waitwhile agreed to the checks in December 2026. "no" locks the checker off.
+    "WAITWHILE_AGREED": "yes"
   },
-  "triggers": { "crons": [] }
+  // Every minute (UTC) around store hours. The checker itself skips closed hours,
+  // and does nothing until someone presses Turn on.
+  "triggers": { "crons": ["* 15-23,0 * * *"] }
   // Secrets, added in the Cloudflare dashboard and never in this file:
   //   ALLOWED_EMAILS      who may log in, separated by commas
   //   GMAIL_ADDRESS       the Gmail that sends the alerts

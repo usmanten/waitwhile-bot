@@ -5,7 +5,7 @@ A small private site for the team that books Chrome Hearts New York appointments
 - Tap **Get a link** and text it to someone who wants an appointment. They fill in their own details, and you approve them. Or add a person yourself.
 - Tap **Book for (name)**. The store's page opens with that person's details filled in. You pick the time, answer the store's rules and send it yourself.
 - The site keeps track of who is waiting and who is booked, and of the store's limits (1 appointment in 2 weeks, 2 in 30 days).
-- A slot checker can look for open times and email the team. **It is switched off until Waitwhile agrees to it.** It never books anything.
+- A slot checker can look for open times and email the team. You turn it on and off on the site. It never books anything.
 
 Customer details live only in the site's private Cloudflare database. They are never in this repository, in logs or in the alert emails.
 
@@ -42,9 +42,11 @@ Even if this is set wrong, the rest of the site refuses anyone who isn't logged 
 
 Each link is for one person. It works once, for 7 days, and you can cancel it. Whoever has the link sees an empty form and nothing else.
 
-## Turn on the slot checker
+## The slot checker
 
-Only after Waitwhile has said yes. In `wrangler.jsonc`, set `WAITWHILE_AGREED` to `"yes"` and `crons` to `["* 15-23,0 * * *"]`, then deploy. A **Turn on** button appears on the site.
+Waitwhile agreed to these checks. Press **Turn on** or **Turn off** on the site at any time. It starts off.
+
+To lock it off completely, set `WAITWHILE_AGREED` to `"no"` in `wrangler.jsonc` and deploy.
 
 It checks every 30 seconds while the store is open and someone is waiting. It slows down when Waitwhile has trouble, and pauses with an email if Waitwhile refuses.
 
