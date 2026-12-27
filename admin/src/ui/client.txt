@@ -167,7 +167,7 @@ function linkPage(id) {
   if (!l) return [h("div", { className: "narrow" }, back(), h("h1", {}, "That link is gone"), h("p", { className: "muted" }, "It was used or cancelled."))];
   const url = location.origin + "/join#" + l.token;
   const until = when(l.expiresAt);
-  const message = "Hi, it's " + l.sender + ". Fill this in so we can try to get you a Chrome Hearts appointment: " + url + " It's just for you, works once, and stops working " + until + ".";
+  const message = "Hi, it's " + l.sender + ". Fill this in so we can try to get you a Chrome Hearts appointment. The link is just for you, works once, and stops working " + until + ".\n\n" + url;
   const copy = (label, value, cls) => button(copied === label ? "Copied" : label, cls, async () => { try { await navigator.clipboard.writeText(value); copied = label; render(); } catch { tell("Couldn't copy. Press and hold the text instead."); } });
   return [h("div", { className: "narrow" }, back(), h("h1", {}, "Link for " + l.label),
     l.expired ? h("p", { className: "bad" }, "This link expired on " + until + ". Get a new one if they still want an appointment.")
