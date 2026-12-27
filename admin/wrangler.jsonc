@@ -7,6 +7,8 @@
   "observability": { "enabled": false },
   // The database is created on the first deploy and its tables on the first visit.
   "d1_databases": [{ "binding": "DB", "database_name": "booking-desk" }],
+  // Slows down anyone trying the customer form over and over.
+  "ratelimits": [{ "name": "JOIN_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
   "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.css", "**/*.txt"], "fallthrough": true }],
   "vars": {
     // Set to "yes" only after Waitwhile agrees to the checks. Then also add the

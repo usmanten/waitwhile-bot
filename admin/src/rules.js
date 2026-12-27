@@ -80,8 +80,9 @@ export function bookingUrl(r) {
   return `https://waitwhile.com/locations/${STORE.slug}/time?${q}`;
 }
 
-/** Checks a request sent from the form. Returns { error } or { value }. */
-export function readRequest(b) {
+/** Checks a request sent from the form. Returns { error } or { value }. "own" words the errors for the person themselves. */
+export function readRequest(b, own = false) {
+  const their = own ? "your" : "their";
   const text = (v, max) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
   const v = {
     first: text(b.first, 60), last: text(b.last, 60), email: text(b.email, 120).toLowerCase(),
@@ -93,16 +94,16 @@ export function readRequest(b) {
   };
   if (v.phone.length === 11 && v.phone.startsWith("1")) v.phone = v.phone.slice(1);
   const bad = (error) => ({ error });
-  if (!v.first || !v.last) return bad("Add their first and last name.");
+  if (!v.first || !v.last) return bad(`Add ${their} first and last name.`);
   if (v.phone.length !== 10) return bad("Add a 10-digit US mobile number.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email)) return bad("Check the email address.");
   if (![1, 2, 3, 4].includes(v.party)) return bad("Pick a party size from 1 to 4.");
-  if (v.party > 1 && !v.guests) return bad("Add the full names of their guests.");
+  if (v.party > 1 && !v.guests) return bad(`Add the full names of ${their} guests.`);
   if (v.party === 1) v.guests = "";
   if (!v.days.length) return bad("Pick at least one day.");
   if (!TIMES.includes(v.from) || !TIMES.includes(v.to)) return bad("Pick the earliest and latest time.");
   if (v.from > v.to) return bad("The latest time has to be after the earliest time.");
-  if (v.lastAppt && !isDate(v.lastAppt)) return bad("Check the date of their last appointment.");
-  if (b.agreed !== true) return bad("They need to agree to the store rules first.");
+  if (v.lastAppt && !isDate(v.lastAppt)) return bad(`Check the date of ${their} last appointment.`);
+  if (b.agreed !== true) return bad(own ? "Tick the box to agree first." : "They need to agree to the store rules first.");
   return { value: v };
 }

@@ -1,0 +1,42 @@
+"use strict";
+// The link's code sits after the # so it is never part of a page address that gets logged.
+const token = location.hash.slice(1);
+const show = (...kids) => { $("main").replaceChildren(h("div", { className: "narrow" }, kids)); scrollTo(0, 0); };
+const contact = (d) => "text " + d.sender + (d.contact ? " or email " + d.contact : "");
+
+async function post(path, body) {
+  let res;
+  try { res = await fetch("/join/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, token }) }); }
+  catch { throw new Error("No connection. Check your internet and try again."); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong. Try again."), { gone: res.status === 410 });
+  return data;
+}
+const problem = (e) => show(h("h1", {}, e.gone ? "This link doesn't work" : "That didn't load"),
+  h("p", {}, e.message), e.gone ? h("p", { className: "muted" }, "Ask the person who sent it to you for a new one.") : button("Try again", "main", () => location.reload()));
+
+function form(d) {
+  const f = blankRequest();
+  const error = h("p", { className: "bad", role: "alert", hidden: true });
+  const submit = h("button", { type: "submit", className: "main big" }, "Send to " + d.sender);
+  show(h("form", { className: "narrow", noValidate: true, onsubmit: async (e) => {
+    e.preventDefault(); error.hidden = true; submit.disabled = true;
+    try { await post("send", f); sent(d); }
+    catch (x) { if (x.gone) return problem(x); error.textContent = x.message; error.hidden = false; submit.disabled = false; }
+  } },
+    h("h1", {}, "Your Chrome Hearts appointment request"),
+    h("p", {}, d.sender + " asked you to fill this in, so they can try to book you a Personal Shopping appointment at Chrome Hearts New York."),
+    h("section", { className: "card open" }, h("h2", {}, "This isn't a booking yet"),
+      h("p", {}, "Openings come up at random and go fast. The days and times you pick are what you'd like, not a promise. " + d.sender + " will try, but can't guarantee you a spot.")),
+    ...requestFields(f, d.times, true, "I've read these rules and agree to them. " + d.sender + " and their team can use my details to book for me, and my guests are okay with me sharing their names."),
+    h("section", { className: "card" }, h("h2", {}, "What happens to your details"),
+      h("ul", {}, ["They're used only to book this appointment. " + d.sender + "'s small team can see them.",
+        "To book, the team enters them on the store's booking page, which is run by Waitwhile.",
+        "To change or delete them at any time, " + contact(d) + ".",
+        "This form is run by " + d.sender + "'s team, not by Chrome Hearts or Waitwhile."].map((t) => h("li", {}, t)))),
+    error, submit));
+}
+const sent = (d) => show(h("h1", {}, "Sent to " + d.sender), h("p", {}, "You don't have an appointment yet. " + d.sender + " will be in touch if they get you one."),
+  h("p", { className: "muted" }, "The store emails you a confirmation when it's booked. Bring photo ID that matches the name you gave. To change or delete your details, " + contact(d) + "."));
+
+post("open", {}).then(form, problem);

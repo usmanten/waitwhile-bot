@@ -1,19 +1,13 @@
 import page from "./ui/index.html";
 import css from "./ui/style.css";
+import common from "./ui/common.txt";
 import script from "./ui/client.txt";
 import { TIMES, bookingUrl, isDate, match, nextAllowed, preferred, readRequest, storeNow, storeOpen } from "./rules.js";
 import { loadRequests, loadSettings, logLine, saveSettings, setUp } from "./db.js";
 import { agreed, check, niceSlot } from "./checker.js";
 import { sendMail } from "./smtp.js";
-
-const SAFE = {
-  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
-  "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
-  "X-Robots-Tag": "noindex",
-};
-const send = (body, type, status = 200) => new Response(body, { status, headers: { ...SAFE, "Content-Type": `${type}; charset=utf-8` } });
-const json = (data, status = 200) => send(JSON.stringify(data), "application/json", status);
-class Problem extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
+import { cancelLink, listLinks, makeLink, visitor } from "./join.js";
+import { Problem, insertRequest, json, readJson, requestValues, send } from "./web.js";
 
 /** Two locks: Cloudflare Access must have logged the person in, and their email must be on our list. */
 async function whoIs(env, ctx) {
@@ -25,11 +19,12 @@ async function whoIs(env, ctx) {
 const nameOf = (email) => email.split("@")[0];
 
 async function state(env, me) {
-  const [requests, settings, open, logs] = await Promise.all([
+  const [requests, settings, open, logs, links] = await Promise.all([
     loadRequests(env.DB), loadSettings(env.DB),
     env.DB.prepare("SELECT * FROM openings WHERE closed_at IS NULL AND gone = 0 AND seen_at > ? ORDER BY date DESC, time DESC")
       .bind(Date.now() - 3 * 60000).all(),
     env.DB.prepare("SELECT * FROM log ORDER BY at DESC, rowid DESC LIMIT 1000").all(),
+    listLinks(env.DB),
   ]);
   const slots = open.results;
   const now = storeNow();
@@ -46,6 +41,7 @@ async function state(env, me) {
       lastAppt: ownAppts[ownAppts.length - 1] || null, bookingUrl: bookingUrl(r),
       log: logs.results.filter((l) => l.request_id === r.id).map((l) => ({ what: l.what, who: l.who === me ? "you" : nameOf(l.who), at: l.at })),
     })),
+    links: links.map((l) => ({ ...l, by: l.by === me ? "you" : nameOf(l.by) })),
     openings: slots.map((o) => {
       const { fits, held } = match(requests, o);
       return {
@@ -69,9 +65,9 @@ const one = async (env, id) => {
 };
 
 async function book(env, me, r, slot) {
-  const res = await env.DB.prepare("UPDATE requests SET status = 'booked', slot_date = ?, slot_time = ? WHERE id = ? AND status != 'booked'")
+  const res = await env.DB.prepare("UPDATE requests SET status = 'booked', slot_date = ?, slot_time = ? WHERE id = ? AND status NOT IN ('booked', 'review')")
     .bind(slot.date, slot.time, r.id).run();
-  if (!res.meta.changes) throw new Problem("Someone already marked this person as booked.", 409);
+  if (!res.meta.changes) throw new Problem("This person is already booked, or not approved yet.", 409);
   await env.DB.batch([
     env.DB.prepare("INSERT OR IGNORE INTO appts VALUES (?, ?)").bind(r.id, slot.date),
     logLine(env.DB, r.id, `Booked for ${niceSlot(slot)}`, me),
@@ -83,11 +79,9 @@ async function save(env, me, body, old) {
   if (error) throw new Problem(error);
   const id = old ? old.id : crypto.randomUUID();
   const now = Date.now();
-  const fields = [v.first, v.last, v.phone, v.email, v.party, v.guests, v.notes, JSON.stringify(v.days), v.from, v.to, v.pick];
   const todo = [old
-    ? env.DB.prepare(`UPDATE requests SET first=?, last=?, phone=?, email=?, party=?, guests=?, notes=?, days=?, t_from=?, t_to=?, pick=? WHERE id=?`).bind(...fields, id)
-    : env.DB.prepare(`INSERT INTO requests (first, last, phone, email, party, guests, notes, days, t_from, t_to, pick, id, status, agreed_at, added_by, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'waiting',?,?,?)`).bind(...fields, id, now, me, now)];
+    ? env.DB.prepare(`UPDATE requests SET first=?, last=?, phone=?, email=?, party=?, guests=?, notes=?, days=?, t_from=?, t_to=?, pick=? WHERE id=?`).bind(...requestValues(v), id)
+    : insertRequest(env.DB, v, { id, status: "waiting", addedBy: me, now })];
   // The form shows only the latest appointment, so a change replaces that one.
   const last = old?.ownAppts[old.ownAppts.length - 1] || null;
   if (last !== v.lastAppt) {
@@ -101,6 +95,8 @@ async function save(env, me, body, old) {
 
 async function change(env, me, parts, method, body) {
   const [kind, id, action] = parts;
+  if (kind === "links" && !id && method === "POST") return makeLink(env.DB, me, body);
+  if (kind === "links" && id && !action && method === "DELETE") return cancelLink(env.DB, id);
   if (kind === "requests" && !id && method === "POST") return save(env, me, body);
   if (kind === "requests" && id) {
     const r = await one(env, id);
@@ -112,7 +108,7 @@ async function change(env, me, parts, method, body) {
       return {};
     }
     if (action === "status" && method === "POST") {
-      const says = { waiting: r.status === "booked" ? "Waiting for another spot" : "Resumed", paused: "Paused" }[body.status];
+      const says = { waiting: { booked: "Waiting for another spot", review: "Approved", paused: "Resumed" }[r.status], paused: "Paused" }[body.status];
       if (!says || (body.status === "paused" && r.status !== "waiting")) throw new Problem("That can't be changed right now.");
       await env.DB.batch([
         env.DB.prepare("UPDATE requests SET status = ?, slot_date = NULL, slot_time = NULL WHERE id = ?").bind(body.status, id),
@@ -157,11 +153,14 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     try {
+      // The only part customers can reach. It never gets as far as anything below.
+      if (url.pathname === "/join" || url.pathname.startsWith("/join/")) return await visitor(request, env, ctx, url);
       const me = await whoIs(env, ctx);
       if (!me) return send("This site is private. Log in with an email that has access.", "text/plain", 403);
       if (request.method === "GET") {
         if (url.pathname === "/") return send(page, "text/html");
         if (url.pathname === "/style.css") return send(css, "text/css");
+        if (url.pathname === "/common.js") return send(common, "text/javascript");
         if (url.pathname === "/client.js") return send(script, "text/javascript");
       }
       if (!url.pathname.startsWith("/api/")) return send("Not found", "text/plain", 404);
@@ -171,12 +170,7 @@ export default {
         if (settings.site !== url.origin) await saveSettings(env.DB, { site: url.origin }); // for links in emails
         return json(await state(env, me));
       }
-      // Another website can't send this header or type here, so it can't make changes in our name.
-      if (request.headers.get("Origin") !== url.origin || !(request.headers.get("Content-Type") || "").startsWith("application/json")) {
-        throw new Problem("Reload the page and try again.", 403);
-      }
-      const body = await request.json().catch(() => null);
-      if (!body || typeof body !== "object") throw new Problem("Reload the page and try again.");
+      const body = await readJson(request, url);
       return json(await change(env, me, url.pathname.slice(5).split("/"), request.method, body));
     } catch (e) {
       if (e instanceof Problem) return json({ error: e.message }, e.status);
