@@ -1,0 +1,60 @@
+"use strict";
+// Text always goes in as text, never as HTML, so nothing typed into a form can run here.
+const h = (tag, props, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== "list") el[k] = v; else el.setAttribute(k, v);
+  }
+  el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  return el;
+};
+const $ = (id) => document.getElementById(id);
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const clock = (t) => { const [a, b] = t.split(":"); return ((a % 12) || 12) + ":" + b + (a < 12 ? " AM" : " PM"); };
+const when = (ms) => new Date(ms).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const phone = (p) => p.replace(/^(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
+const button = (text, cls, onclick) => h("button", { type: "button", className: cls || "", onclick }, text);
+const choices = (opts, get, set) => {
+  const box = h("div", { className: "row" });
+  const draw = () => box.replaceChildren(...opts.map(([v, text]) => {
+    const b = button(text, "pick", () => {
+      set(v); // may redraw the whole page, which replaces this box
+      if (box.isConnected) { draw(); box.children[opts.findIndex((o) => o[0] === v)].focus(); }
+      else [...document.querySelectorAll(".pick")].find((x) => x.textContent === text)?.focus();
+    });
+    b.setAttribute("aria-pressed", String(get(v)));
+    return b;
+  }));
+  draw();
+  return box;
+};
+
+const field = (label, props, hint) => { const input = h("input", props); return [h("label", {}, label, input, hint && h("span", { className: "small muted" }, hint)), input]; };
+const timeSelect = (times, label, value, set) => h("label", {}, label, h("select", { onchange: (e) => set(e.target.value) }, times.map((t) => h("option", { value: t, selected: t === value }, clock(t)))));
+
+const STORE_RULES = (own) => ["The appointment is only for " + (own ? "you" : "them") + " and can't be passed on. Everyone who comes needs matching photo ID.", "No more than 1 appointment in 2 weeks.", "No more than 2 appointments in 30 days.", "After 10 minutes late, the store cancels it."];
+const blankRequest = () => ({ first: "", last: "", phone: "", email: "", party: 2, guests: "", notes: "", days: [...DAYS], from: "11:00", to: "18:30", pick: "latest", agreed: false, lastAppt: "" });
+
+/** The questions about a person, used by the team (about someone else) and by the person themselves (own). Answers go into f. */
+function requestFields(f, times, own, agreeText) {
+  const text = (label, key, props, hint) => field(label, { value: key === "phone" ? phone(f.phone) : f[key] || "", oninput: (e) => { f[key] = e.target.value; }, ...props, autocomplete: own && props.autocomplete || "off" }, hint)[0];
+  const guests = h("div", { className: "fields", hidden: f.party < 2 }, text("Guests' full names", "guests", { maxLength: 300 }, "First and last names, as on their ID."));
+  const group = (label, kid) => h("fieldset", {}, h("legend", {}, label), kid);
+  return [
+    h("section", { className: "card" }, h("h2", {}, own ? "About you" : "Who it's for"),
+      h("div", { className: "fields" }, text("First name", "first", { maxLength: 60, autocomplete: "given-name" }, own ? "As on your photo ID." : "As on their photo ID."), text("Last name", "last", { maxLength: 60, autocomplete: "family-name" })),
+      h("div", { className: "fields" }, text("Mobile number", "phone", { type: "tel", autocomplete: "tel-national" }), text("Email", "email", { type: "email", maxLength: 120, autocomplete: "email" }, "The store sends its confirmation here.")),
+      group(own ? "How many people, including you" : "Party size, including them", choices([1, 2, 3, 4].map((n) => [n, String(n)]), (v) => v === f.party, (v) => { f.party = v; guests.hidden = v < 2; })), guests,
+      h("div", { className: "fields" }, text("Notes for the store (optional)", "notes", { maxLength: 500 }))),
+    h("section", { className: "card" }, h("h2", {}, own ? "When you could go" : "When works"),
+      own && h("p", { className: "small muted" }, "It's set to any day, any time, which gives you the best chance. Only narrow it if you have to."),
+      group("Days", choices(DAYS.map((d) => [d, d]), (v) => f.days.includes(v), (v) => { f.days = f.days.includes(v) ? f.days.filter((x) => x !== v) : [...f.days, v]; })),
+      h("div", { className: "fields" }, timeSelect(times, "Earliest time", f.from, (v) => { f.from = v; }), timeSelect(times, "Latest time", f.to, (v) => { f.to = v; })),
+      group("If several dates are open, take", choices([["latest", "The furthest away"], ["earliest", "The soonest"]], (v) => v === f.pick, (v) => { f.pick = v; }))),
+    h("section", { className: "card" }, h("h2", {}, "Store rules"),
+      h("ul", {}, STORE_RULES(own).map((t) => h("li", {}, t))),
+      h("div", { className: "fields" }, text(own ? "Your last appointment at this store, if any" : "Their last appointment at this store, if any", "lastAppt", { type: "date" })),
+      h("label", { className: "tick" }, h("input", { type: "checkbox", checked: f.agreed, onchange: (e) => { f.agreed = e.target.checked; } }), agreeText)),
+  ];
+}

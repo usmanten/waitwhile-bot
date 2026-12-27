@@ -19,6 +19,7 @@ async function start(name, vars, identity) {
   writeFileSync(file, JSON.stringify({
     name, main: "worker.js", compatibility_date: "2026-12-01", vars,
     d1_databases: [{ binding: "DB", database_name: name, database_id: name }],
+    ratelimits: [{ name: "JOIN_LIMIT", namespace_id: "1001", simple: { limit: 20, period: 60 } }],
     rules: [{ type: "Text", globs: ["**/*.html", "**/*.css", "**/*.txt"], fallthrough: true }],
     ...(identity ? { access: { dev: { aud: "test", identity } } } : {}),
   }));
@@ -163,8 +164,77 @@ test("it backs off when Waitwhile has trouble, and pauses with an email when ref
   assert.match((await api("GET", "state")).checker.pausedWhy, /403/);
 });
 
+const form = async (path, body, headers = {}) => {
+  const res = await fetch(`${base()}/join/${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base(), ...headers }, body: JSON.stringify(body) });
+  return { status: res.status, ...(await res.json()) };
+};
+const link = async (label) => {
+  const made = await api("POST", "links", { label, sender: "Usman" });
+  return (await api("GET", "state")).links.find((l) => l.id === made.id);
+};
+const noor = { ...maya, first: "Noor", last: "Aziz", phone: "9175550177", email: "noor@example.com", lastAppt: "2027-01-02" };
+
+test("a customer fills in their own link once, and the team approves it", async () => {
+  assert.equal((await api("POST", "links", { label: "", sender: "Usman" })).status, 400);
+  const { id: linkId, token } = await link("Noor");
+  assert.match(token, /^[0-9a-f]{40}$/);
+  const opened = await form("open", { token });
+  assert.deepEqual(Object.keys(opened).sort(), ["contact", "sender", "status", "times"]);
+  assert.equal((await form("send", { ...noor, token, agreed: false })).error, "Tick the box to agree first.");
+  assert.equal((await form("send", { ...noor, token }, { Origin: "https://evil.example" })).status, 403);
+  const before = mails.length;
+  const both = await Promise.all([form("send", { ...noor, token }), form("send", { ...noor, token, first: "Twice" })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 410]);
+  assert.equal((await form("open", { token })).status, 410);
+  let s = await api("GET", "state");
+  assert.ok(!s.links.some((l) => l.id === linkId));
+  const made = s.requests.filter((r) => r.phone === "9175550177");
+  assert.deepEqual([made.length, made[0].status, made[0].lastAppt], [1, "review", "2027-01-02"]);
+  for (let i = 0; i < 50 && mails.length === before; i++) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(subject(mails.at(-1)), "New request to approve");
+  assert.doesNotMatch(text(mails.at(-1)), /Noor|Aziz|Twice|555/);
+  assert.equal((await api("POST", `requests/${made[0].id}/booked`, { date: "2027-02-01", time: "14:00" })).status, 409);
+  assert.equal((await api("PUT", `requests/${made[0].id}`, { ...noor, days: ["Sat"] })).status, 200);
+  await api("POST", `requests/${made[0].id}/status`, { status: "waiting" });
+  s = await api("GET", "state");
+  const r = s.requests.find((x) => x.id === made[0].id);
+  assert.deepEqual([r.status, r.days, r.log[0].what], ["waiting", ["Sat"], "Approved"]);
+});
+
+test("an unapproved request can't change someone else's limits", async () => {
+  const { token } = await link("Pretender");
+  const mine = async () => (await api("GET", "state")).requests.find((r) => r.id === id).appts;
+  const was = await mine();
+  assert.equal((await form("send", { ...maya, token, lastAppt: "2026-11-11" })).status, 200);
+  assert.deepEqual(await mine(), was);
+});
+
+test("cancelled, expired and made-up links don't work", async () => {
+  const a = await link("Ana");
+  await api("DELETE", `links/${a.id}`);
+  assert.equal((await form("open", { token: a.token })).status, 410);
+  const b = await link("Ben");
+  await fetch(`${base()}/test/expire`);
+  assert.equal((await form("open", { token: b.token })).status, 410);
+  assert.equal((await form("send", { ...noor, token: b.token })).status, 410);
+  assert.equal((await api("GET", "state")).links.find((l) => l.id === b.id).expired, true);
+  assert.equal((await form("open", { token: "0".repeat(40) })).status, 410);
+  assert.equal((await form("open", { token: "x" })).status, 410);
+});
+
+test("someone without a login reaches only the form", async () => {
+  const w = await start("outside", { ALLOWED_EMAILS: "usman@example.com" }, null);
+  const at = `http://${w.address}:${w.port}`;
+  for (const path of ["/join", "/join/form.js", "/join/common.js", "/join/style.css"]) assert.equal((await fetch(at + path)).status, 200, path);
+  for (const path of ["/", "/client.js", "/api/state", "/joinx", "/join/../api/state", "/join/%2e%2e/api/state"]) assert.equal((await fetch(at + path)).status, 403, path);
+  for (const path of ["/join/state", "/join/", "/join/..%2fapi/state"]) assert.equal((await fetch(at + path)).status, 404, path);
+  const tries = [];
+  for (let i = 0; i < 25; i++) tries.push((await fetch(`${at}/join/open`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at }, body: JSON.stringify({ token: "0".repeat(40) }) })).status);
+  assert.deepEqual([tries[0], tries.at(-1)], [410, 429]);
+});
+
 test("removing a request removes its details", async () => {
-  await api("DELETE", `requests/${id}`);
+  for (const r of (await api("GET", "state")).requests) if (r.first === "Maya") await api("DELETE", `requests/${r.id}`);
   const s = await api("GET", "state");
   assert.ok(!JSON.stringify(s).includes("Maya"));
 });

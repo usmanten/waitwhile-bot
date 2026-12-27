@@ -9,6 +9,8 @@ const TABLES = [
     spotted_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, closed_at INTEGER, gone INTEGER NOT NULL DEFAULT 0,
     emailed_at INTEGER, claimed_by TEXT, claimed_for TEXT, claimed_at INTEGER)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS one_live_opening ON openings (date, time) WHERE closed_at IS NULL`,
+  `CREATE TABLE IF NOT EXISTS links (id TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE, label TEXT NOT NULL,
+    sender TEXT NOT NULL, made_by TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 ];
 let ready = null;
@@ -17,14 +19,16 @@ export function setUp(db) {
   return ready;
 }
 
-/** All requests, oldest first. Appointments are shared by requests for the same person. */
+/** All requests, oldest first. Appointments are shared by requests for the same person,
+ * except from requests nobody has approved yet: those could claim to be anyone. */
 export async function loadRequests(db) {
   const [rows, appts] = (await db.batch([
     db.prepare("SELECT * FROM requests ORDER BY created_at, id"),
     db.prepare("SELECT request_id, date FROM appts ORDER BY date"),
   ])).map((r) => r.results);
   return rows.map((r) => {
-    const same = new Set(rows.filter((x) => x.phone === r.phone || x.email === r.email).map((x) => x.id));
+    const same = new Set(rows.filter((x) => x.id === r.id
+      || (x.status !== "review" && (x.phone === r.phone || x.email === r.email))).map((x) => x.id));
     return {
       id: r.id, first: r.first, last: r.last, phone: r.phone, email: r.email, party: r.party, guests: r.guests,
       notes: r.notes, days: JSON.parse(r.days), from: r.t_from, to: r.t_to, pick: r.pick, status: r.status,
