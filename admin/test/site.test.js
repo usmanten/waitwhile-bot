@@ -229,7 +229,8 @@ test("someone without a login reaches only the form", async () => {
   for (const path of ["/", "/client.js", "/api/state", "/joinx", "/join/../api/state", "/join/%2e%2e/api/state"]) assert.equal((await fetch(at + path)).status, 403, path);
   for (const path of ["/join/state", "/join/", "/join/..%2fapi/state"]) assert.equal((await fetch(at + path)).status, 404, path);
   const tries = [];
-  for (let i = 0; i < 25; i++) tries.push((await fetch(`${at}/join/open`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at }, body: JSON.stringify({ token: "0".repeat(40) }) })).status);
+  // The count starts over on the minute, so allow for one new start while this runs.
+  for (let i = 0; i < 42 && tries.at(-1) !== 429; i++) tries.push((await fetch(`${at}/join/open`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at }, body: JSON.stringify({ token: "0".repeat(40) }) })).status);
   assert.deepEqual([tries[0], tries.at(-1)], [410, 429]);
 });
 
